@@ -13,6 +13,11 @@ build/
 _backup_*/
 build_portatil/
 # Saídas geradas dos ensaios de firmware; preservar fontes e relatórios.
+/artifacts/rosto_oled/wifi/hotspot_windows.json
+/artifacts/rosto_oled/wifi/associacao_confirmada.json
+/artifacts/rosto_oled/wifi/configuracao_confirmada.json
+/artifacts/rosto_oled/wifi/configuracao_falhou.json
+/artifacts/iot/wifi/configuracao_falhou.json
 /artifacts/**/build*/
 /artifacts/**/*.exe
 /artifacts/**/*.dll
