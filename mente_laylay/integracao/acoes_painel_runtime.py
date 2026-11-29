@@ -38,6 +38,9 @@ ACOES_DIRETAS_PAINEL = frozenset({
     *ACOES_ESP32_PAINEL,
     "iot_forget",
     "routine_cancel",
+    "iot_esp32_rede",
+    "iot_esp32_usb",
+    "corpo_configurar_rede",
 })
 
 
@@ -191,8 +194,17 @@ def executar_acao_painel_tipado(
     selecionar_saida_audio: Callable[[str], Any] | None = None,
     configurar_esp32: Callable[..., bool] | None = None,
     abrir_painel_esp32: Callable[[], bool] | None = None,
+    abrir_configuracao_rede_esp32: Callable[[], bool] | None = None,
+    abrir_configuracao_usb_esp32: Callable[[], bool] | None = None,
+    abrir_configuracao_rede_corpo: Callable[[], bool] | None = None,
     esquecer_dispositivo: Callable[[str], bool] | None = None,
 ) -> Any:
+    if acao_id == "iot_esp32_rede":
+        return bool(not payload and abrir_configuracao_rede_esp32 and abrir_configuracao_rede_esp32())
+    if acao_id == "iot_esp32_usb":
+        return bool(not payload and abrir_configuracao_usb_esp32 and abrir_configuracao_usb_esp32())
+    if acao_id == "corpo_configurar_rede":
+        return bool(not payload and abrir_configuracao_rede_corpo and abrir_configuracao_rede_corpo())
     if acao_id == "iot_forget":
         dados = dict(payload or {})
         nome = _identificador_fechado(dados.get("device"))
@@ -210,10 +222,11 @@ def executar_acao_painel_tipado(
         campos = ("display_name", "room", "transport", "ble_name")
         if not configurar_esp32 or any(not isinstance(dados.get(campo), str) for campo in campos):
             return False
-        if not configurar_esp32(dados["device"], *(dados[campo].strip() for campo in campos)):
+        destino = {"ip_local": dados["lan_ip"]} if "lan_ip" in dados else {}
+        if not configurar_esp32(dados["device"], *(dados[campo].strip() for campo in campos), **destino):
             return {
                 "executou": False, "confirmado": False,
-                "resumo": "Configuração recusada. Confira os campos e se o nome já está em uso.",
+                "resumo": "Configuração recusada. Confira os campos, o nome e a resposta do ESP32 na rede.",
             }
         return {"executou": True, "confirmado": True, "resumo": "Configuração do ESP32 salva"}
     if str(acao_id or "").strip() == "audio_output_select":

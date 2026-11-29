@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from ipaddress import IPv4Address, IPv4Network
 from time import monotonic
 
 import requests
@@ -17,6 +18,20 @@ UUID_CONTROLE = "a0c5d101-18c8-4fb2-98b7-0af81d123456"
 HOST_PADRAO = "laylay-home.local"
 CHAVE_ESP32 = "LAYLAY_IOT_ESP32_KEY"
 TRANSPORTES = {"auto", "wifi", "bluetooth"}
+_REDES_LAN = tuple(IPv4Network(rede) for rede in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+def ip_local_esp32(valor: str) -> str:
+    """Aceita somente IPv4 de rede privada, sem URL, porta ou DNS arbitrário."""
+    ip = IPv4Address(valor)
+    if not any(ip in rede and ip not in {rede.network_address, rede.broadcast_address} for rede in _REDES_LAN):
+        raise ValueError("endereço fora da rede privada")
+    return str(ip)
+
+
+def host_esp32(dispositivo: DispositivoIoT) -> str:
+    ip = dispositivo.configuracao.get("ip_local")
+    return ip_local_esp32(ip) if ip else HOST_PADRAO
 
 
 class ProtocoloESP32(ProtocoloIoT):
@@ -37,6 +52,10 @@ class ProtocoloESP32(ProtocoloIoT):
             return ResultadoProtocolo(False, disponivel=False, erro="ESP32 ainda não pareado")
 
         config = dispositivo.configuracao
+        try:
+            host = host_esp32(dispositivo)
+        except ValueError:
+            return ResultadoProtocolo(False, disponivel=False, erro="Endereço do ESP32 inválido")
         transporte = config.get("transporte", "auto")
         if transporte != "bluetooth" and (
             transporte == "wifi" or monotonic() >= self._wifi_indisponivel_ate
@@ -45,7 +64,7 @@ class ProtocoloESP32(ProtocoloIoT):
                 with requests.Session() as sessao:
                     sessao.trust_env = False
                     resposta = sessao.post(
-                        f"http://{HOST_PADRAO}/api/rele",
+                        f"http://{host}/api/rele",
                         headers={"X-Laylay-Key": chave},
                         data=comando,
                         timeout=(1.0, 1.0),

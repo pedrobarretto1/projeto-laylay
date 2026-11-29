@@ -307,7 +307,12 @@ class RostoOledRuntime:
             if reenviar and self.monotonic() >= proximo_envio:
                 self._escrever(reenviar)
                 proximo_envio = self.monotonic() + 0.5
-            self._rx.extend(self._serial.read(128))
+            # pySerial espera completar a quantidade pedida ou vencer o
+            # timeout. Um receipt curto já disponível deve ser lido inteiro
+            # sem esperar pelos bytes que não fazem parte dele.
+            disponiveis = getattr(self._serial, "in_waiting", None)
+            quantidade = min(128, max(1, disponiveis)) if isinstance(disponiveis, int) else 128
+            self._rx.extend(self._serial.read(quantidade))
             if len(self._rx) > 2048:
                 raise ConnectionError("recepcao_serial_excessiva")
             while b"\n" in self._rx:
@@ -411,6 +416,7 @@ class RostoOledRuntime:
             return True
         self._escrever(f"DIST 1 {seq}")
         self._esperar("", .35, capturar=distancia)
+        distancia_recebida_em = self.monotonic()
         protecao: dict[str, Any] = {}
         def guarda(linha: str) -> bool:
             if not linha.startswith(f"GUARD 1 {seq} "):
@@ -420,7 +426,7 @@ class RostoOledRuntime:
         self._escrever(f"GUARD 1 {seq}")
         self._esperar("", .35, capturar=guarda)
         self._sensores, self._protecao = dados, protecao
-        self._sensores_em = self.monotonic()
+        self._sensores_em = distancia_recebida_em
 
     def _sincronizar_vigia(self) -> None:
         if not self._vigia_suportada:
@@ -807,12 +813,18 @@ class RostoOledRuntime:
                 self._erro = ""
                 self._consultar_saude()
                 self._consultar_imu()
-                self._sincronizar_vigia()
                 self._consultar_sensores()
+                # A concessão da vigia pode depender da distância válida
+                # deste ciclo. No TCP a amostra anterior já pode ter vencido.
+                self._sincronizar_vigia()
                 self._sincronizar_atividade()
                 self._sincronizar_falha()
                 self._sincronizar_presenca()
                 self._sincronizar_som(rosto)
+                if self._sensores_usb_ativos():
+                    # O render e os overlays aguardam o OLED físico. Atualizar
+                    # também depois deles evita somar essa espera ao próximo FACE.
+                    self._consultar_sensores()
                 self._ultima_falha_relatada = ""
             except Exception as erro:
                 if isinstance(erro, InterruptedError) and self._deve_parar():
@@ -1107,15 +1119,31 @@ class RostoOledRuntime:
         e = -pwm if angulo_graus > 0 else pwm
         return self.mover_corpo(e, -e, 5000, angulo_graus=angulo_graus)
 
+    def _sensores_usb_ativos(self) -> bool:
+        return (self._sensores_suportados and self.porta != "CORPO_VIRTUAL" and self._config_wifi_path is None
+                and self._config_ble_path is None)
+
     def executar(self, *, deve_parar: Callable[[], bool], aguardar_fn: Callable[[float], Any]) -> None:
         self._deve_parar = deve_parar
         if not self.porta and not self.autodetectar and self._config_wifi_path is None:
             self._publicar()
             return
         try:
+            caminho_wifi = self._config_wifi_path or self._wifi_alternativo_path
+            if caminho_wifi is not None and self.rede_local is not None and not deve_parar():
+                try:
+                    configuracao = carregar_configuracao_corpo_wifi(caminho_wifi)
+                    if configuracao is not None:
+                        self.rede_local.preparar(configuracao)
+                except (OSError, ValueError) as erro:
+                    # O hotspot é uma facilidade de partida. O laço mantém a
+                    # rota USB e o retry Wi-Fi já definidos para esta sessão.
+                    if self.relatar_falha:
+                        self.relatar_falha("rosto_oled", "preparacao_rede_local", erro=erro)
             while not deve_parar():
                 ok = self.sincronizar()
-                if aguardar_fn(0.25 if ok else 3.0):
+                pausa = (0.02 if self._sensores_usb_ativos() else 0.25) if ok else 3.0
+                if aguardar_fn(pausa):
                     break
         finally:
             self.encerrar()

@@ -35,13 +35,18 @@ from mente_laylay.integracao.instancia_unica import (
 )
 
 
-_instancia_unica_runtime = adquirir_instancia_unica(
-    sys.executable if getattr(sys, "frozen", False) else __file__
-)
-if not _instancia_unica_runtime.adquirida:
-    print("⚠️ [INICIALIZAÇÃO] A Laylay já está aberta. Não iniciei uma segunda instância.")
-    raise SystemExit(codigo_saida_instancia_ocupada(list(sys.argv[1:])))
-atexit.register(_instancia_unica_runtime.liberar)
+_alvo_configurador_usb = {
+    ("--configurar-corpo-wifi",): "corpo",
+    ("--configurar-ventilador-wifi",): "ventilador",
+}.get(tuple(sys.argv[1:])) if __name__ == "__main__" else None
+if _alvo_configurador_usb is None:
+    _instancia_unica_runtime = adquirir_instancia_unica(
+        sys.executable if getattr(sys, "frozen", False) else __file__
+    )
+    if not _instancia_unica_runtime.adquirida:
+        print("⚠️ [INICIALIZAÇÃO] A Laylay já está aberta. Não iniciei uma segunda instância.")
+        raise SystemExit(codigo_saida_instancia_ocupada(list(sys.argv[1:])))
+    atexit.register(_instancia_unica_runtime.liberar)
 
 
 def _carregar_configuracao_portatil() -> None:
@@ -83,6 +88,10 @@ def _carregar_configuracao_portatil() -> None:
 
 
 _carregar_configuracao_portatil()
+if _alvo_configurador_usb is not None:
+    from scripts.configurar_corpo_wifi import main as _configurar_corpo_wifi_main
+
+    raise SystemExit(_configurar_corpo_wifi_main(_alvo_configurador_usb))
 if os.environ.get("LAYLAY_SMOKE_DISTRIBUICAO", "").casefold() in {"1", "true", "sim"}:
     from mente_laylay.integracao.smoke_distribuicao import main as _smoke_distribuicao_main
 
@@ -326,6 +335,12 @@ from mente_laylay.percepcao.telemetria_rede import (
 from mente_laylay.integracao.acoes_painel_runtime import (
     executar_acao_painel_tipado as _executar_acao_painel_tipado,
 )
+
+
+def _abrir_configurador_corpo(alvo: str = "corpo") -> bool:
+    from scripts.configurar_corpo_wifi import abrir_configurador
+
+    return abrir_configurador(alvo)
 from mente_laylay.integracao.configuracao_aplicacao import (
     criar_configuracao_aplicacao_runtime as _criar_configuracao_aplicacao_runtime,
 )
@@ -3572,6 +3587,9 @@ _desktop_bridge_runtime = _criar_desktop_bridge_runtime(
         ),
         configurar_esp32=_iot_runtime.configurar_esp32,
         abrir_painel_esp32=_iot_runtime.abrir_painel_esp32,
+        abrir_configuracao_rede_esp32=_iot_runtime.abrir_configuracao_rede_esp32,
+        abrir_configuracao_rede_corpo=_abrir_configurador_corpo,
+        abrir_configuracao_usb_esp32=partial(_abrir_configurador_corpo, "ventilador"),
         esquecer_dispositivo=_iot_runtime.esquecer_dispositivo,
     ),
     playlist_operacoes=_registro_musica_operacoes_runtime,

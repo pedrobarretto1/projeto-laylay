@@ -156,6 +156,9 @@ ACOES_PAINEL_TERMINAL: Final[tuple[dict[str, str], ...]] = (
         "request": "",
         "intent": "IOT_CONFIG",
     },
+    {"id": "iot_esp32_rede", "label": "Abrir configuração de rede do ventilador", "request": "", "intent": "IOT_CONFIG"},
+    {"id": "iot_esp32_usb", "label": "Configurar Wi-Fi do ventilador por USB", "request": "", "intent": "IOT_CONFIG"},
+    {"id": "corpo_configurar_rede", "label": "Abrir configuração de rede do corpo", "request": "", "intent": "CORPO_CONFIG"},
 )
 
 ACOES_RAPIDAS_POR_ID: Final[dict[str, dict[str, str]]] = {

@@ -9,6 +9,7 @@
 #if LAYLAY_PROTECAO_CORPORAL
 constexpr uint16_t LIMITE_BORDA_MM = 130, LIMITE_OBSTACULO_MM = 100;
 constexpr uint16_t LIMITE_LIBERACAO_FRONTAL_MM = 120, GANHO_BUSCA_FRONTAL_MM = 15;
+constexpr uint16_t ESPACO_SAIDA_DECIDIDA_MM = 220;
 uint32_t incidenteProtecao = 0, motorOrigemProtecao = 0, inicioProtecao = 0;
 uint32_t inicioFaseProtecao = 0, medoAteProtecao = 0, ultimaAmostraProtecao = 0;
 uint8_t amostrasSegurasProtecao = 0;
@@ -341,7 +342,8 @@ bool atualizarProtecaoCorporal(uint32_t agora) {
           && distancias[0].mm>=frenteAntesGiro+GANHO_BUSCA_FRONTAL_MM) {
         if (amostrasMelhoraFrontal<2) ++amostrasMelhoraFrontal;
       } else amostrasMelhoraFrontal=0;
-      contarSeguraProtecao(agora,true);
+      if (!strcmp(f,"VALIDA")) contarSeguraProtecao(agora,true);
+      else amostrasSegurasProtecao=0;
     }
     if (amostrasSegurasProtecao>=3) faseNovaProtecao("SEGUINDO",agora);
     else if (idade>=160) {
@@ -366,10 +368,19 @@ bool atualizarProtecaoCorporal(uint32_t agora) {
     else if (idade >= 500) terminarProtecao("BLOQUEADA", agora);
   } else if (!strcmp(faseProtecao,"SEGUINDO")) {
     const char *risco = riscoProtecao(agora);
-    if (parede && !strcmp(risco,"OBSTACULO")) terminarProtecao("ESPERA_BUSCA",agora);
-    else if (strcmp(risco,"NENHUM")) terminarProtecao("BLOQUEADA",agora);
-    else if (idade >= 400) terminarProtecao("CONCLUIDA",agora);
-    else aplicarReflexoProtecao(120,120,agora);
+    if (parede && frenteEstreitaParaBusca(agora)) terminarProtecao("ESPERA_BUSCA",agora);
+    else if (strcmp(risco,"NENHUM") || (parede && strcmp(f,"VALIDA")))
+      terminarProtecao("BLOQUEADA",agora);
+    else {
+      // Na segunda tentativa ou depois dela, só alonga a saída enquanto
+      // houver espaço frontal medido. O piso de partida continua no driver.
+      const bool saidaDecidida = parede && tentativasBuscaProtecao > 1
+          && distancias[0].mm >= ESPACO_SAIDA_DECIDIDA_MM;
+      const uint16_t duracao = saidaDecidida ? 650 : 400;
+      const int pwm = saidaDecidida ? 170 + int(min(idade,uint32_t(240)))*45/240 : 120;
+      if (idade >= duracao) terminarProtecao("CONCLUIDA",agora);
+      else aplicarReflexoProtecao(pwm,pwm,agora);
+    }
   }
   return true;
 }

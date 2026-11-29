@@ -10,10 +10,11 @@ import json
 import os
 from pathlib import Path
 import secrets
+import sys
 import time
 from typing import Any, Callable
 
-RAIZ = Path(__file__).resolve().parents[1]
+RAIZ = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
 CONFIG_PADRAO = RAIZ / "memoria" / "corpo_wifi.json"
 
 
@@ -66,7 +67,9 @@ def configurar_rede(*, ssid: str, senha: str, porta: str,
     import serial
     from mente_laylay.especialistas.corpo_wifi_transporte import ConfiguracaoCorpoWifi, abrir_corpo_tcp
     from mente_laylay.especialistas.rosto_oled_runtime import RostoOledRuntime
-    token = secrets.token_hex(32)
+    from mente_laylay.especialistas.corpo_wifi_transporte import carregar_configuracao_corpo_wifi
+    existente = carregar_configuracao_corpo_wifi(arquivo)
+    token = existente.token if existente is not None else secrets.token_hex(32)
     pacote = preparar_pacote_wifi(ssid, senha, token)
     host = ""
     progresso("Enviando configuração à placa pela USB…")
@@ -78,7 +81,7 @@ def configurar_rede(*, ssid: str, senha: str, porta: str,
             raise ConnectionError("A USB não completou a configuração.")
         aguardar_linha(usb, lambda s: s == "WIFI_CONFIGURED 1", time.monotonic() + 3)
         progresso("ESP32 entrando no Wi‑Fi; o PC continua na rede atual…")
-        prazo = time.monotonic() + 35
+        prazo = time.monotonic() + 65
         while time.monotonic() < prazo:
             consulta = b"WIFI_STATUS 1\n"
             if usb.write(consulta) != len(consulta):
@@ -90,8 +93,18 @@ def configurar_rede(*, ssid: str, senha: str, porta: str,
                 host = str(ipaddress.IPv4Address(campos[3]))
                 break
             time.sleep(.3)
-    if not host:
-        raise ConnectionError("O ESP32 não entrou na rede. Confira o nome, a senha e o Wi‑Fi de 2,4 GHz.")
+        if not host:
+            import re
+            detalhe = ""
+            try:
+                usb.write(b"WIFI_DIAG 1\n")
+                linha = aguardar_linha(usb, lambda s: s.startswith("WIFI_DIAG 1 "), time.monotonic() + 2)
+                match = re.fullmatch(r"WIFI_DIAG 1 STATUS (\d{1,3}) REASON (\d{1,3})", linha)
+                if match:
+                    detalhe = f" Status {match[1]}, motivo {match[2]}."
+            except (ConnectionError, TimeoutError, OSError):
+                pass
+            raise ConnectionError("O ESP32 nao completou a associacao apos 65 segundos." + detalhe)
     if somente_associacao:
         return {"host": host, "porta": 8765, "somente_associacao": True,
                 "rosto_confirmado": False, "parada_confirmada": False}
@@ -121,7 +134,80 @@ def configurar_rede(*, ssid: str, senha: str, porta: str,
         runtime.encerrar()
 
 
-def main() -> None:
+def preparar_pacote_ventilador(ssid: str, senha: str, chave: str) -> bytes:
+    rede, segredo = ssid.encode("utf-8"), senha.encode("utf-8")
+    if not 1 <= len(rede) <= 32 or (segredo and not 8 <= len(segredo) <= 63) or b"\0" in (rede + segredo):
+        raise ValueError("Confira o nome da rede e a senha Wi-Fi.")
+    if not 16 <= len(chave) <= 18 or any(not 33 <= ord(c) <= 126 or c == "|" for c in chave):
+        raise ValueError("A chave do ventilador não está configurada na Laylay.")
+    return f"HOME_WIFI 1 {chave}|{rede.hex()}|{segredo.hex()}\n".encode("ascii")
+
+
+def configurar_ventilador(*, ssid: str, senha: str, porta: str,
+                          progresso: Callable[[str], Any]) -> dict[str, Any]:
+    import serial
+    from mente_laylay.iot.configuracao import ler_variavel_ambiente
+    from mente_laylay.iot.protocolos.esp32 import CHAVE_ESP32, ProtocoloESP32, ip_local_esp32
+    from mente_laylay.iot.registro import criar_dispositivo_esp32
+
+    pacote = preparar_pacote_ventilador(ssid, senha, ler_variavel_ambiente(CHAVE_ESP32).strip())
+    usb = serial.Serial(port=None, baudrate=115200, timeout=.15, write_timeout=1)
+    usb.port, usb.dtr, usb.rts = porta, False, False
+    progresso("Identificando o ESP32 do ventilador…")
+    with usb:
+        usb.reset_input_buffer()
+        for tentativa in range(3):
+            usb.write(b"HOME_HELLO 1\n")
+            try:
+                aguardar_linha(usb, lambda s: s == "HOME_READY 1", time.monotonic() + 1.7)
+                break
+            except TimeoutError:
+                if tentativa == 2:
+                    raise TimeoutError("A placa não confirmou o modo USB do ventilador.") from None
+        if usb.write(pacote) != len(pacote):
+            raise ConnectionError("A USB não completou o envio.")
+        progresso("Aguardando a placa testar a nova rede…")
+        resposta = aguardar_linha(
+            usb, lambda s: s.startswith("HOME_WIFI 1 ") and s != "HOME_WIFI 1 TESTING",
+            time.monotonic() + 38,
+        )
+    if not resposta.startswith("HOME_WIFI 1 SAVED "):
+        motivos = {
+            "DENIED": "A chave de pareamento não corresponde à placa.",
+            "UNPAIRED": "Faça o primeiro pareamento pelo portal Laylay-Setup.",
+            "FAILED": "A placa não conseguiu salvar a nova rede. Ela tenta voltar à anterior.",
+            "BUSY": "Já existe uma configuração em andamento na placa.",
+        }
+        raise ConnectionError(motivos.get(resposta.split()[-1], "A placa recusou a configuração."))
+    host = ip_local_esp32(resposta.removeprefix("HOME_WIFI 1 SAVED "))
+    dispositivo = criar_dispositivo_esp32()
+    dispositivo.configuracao.update(transporte="wifi", ip_local=host)
+    consulta = ProtocoloESP32()
+    progresso("Conferindo a leitura do relé pelo Wi-Fi…")
+    for tentativa in range(3):
+        if consulta.consultar_estado(dispositivo).ok:
+            return {"host": host, "wifi_confirmado": True}
+        if tentativa < 2:
+            time.sleep(.5)
+    return {"host": host, "wifi_confirmado": False}
+
+
+def abrir_configurador(alvo: str = "corpo") -> bool:
+    """Abre o configurador como processo independente do aplicativo."""
+    import subprocess
+
+    if alvo not in {"corpo", "ventilador"}:
+        return False
+    argumentos = ([f"--configurar-{alvo}-wifi"] if getattr(sys, "frozen", False)
+                  else ["-m", "scripts.configurar_corpo_wifi", alvo])
+    try:
+        subprocess.Popen([sys.executable, *argumentos], cwd=RAIZ)
+    except OSError:
+        return False
+    return True
+
+
+def main(alvo: str = "corpo") -> None:
     import sys
     from PySide6.QtCore import QThread, Signal
     from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFormLayout,
@@ -140,13 +226,15 @@ def main() -> None:
 
         def run(self) -> None:
             try:
-                resultado = configurar_rede(ssid=self.ssid, senha=self.senha, porta=self.porta,
-                                             somente_associacao=self.somente_associacao,
-                                             progresso=self.progresso.emit)
+                campos = dict(ssid=self.ssid, senha=self.senha, porta=self.porta, progresso=self.progresso.emit)
+                if alvo == "ventilador":
+                    resultado = configurar_ventilador(**campos)
+                else:
+                    resultado = configurar_rede(**campos, somente_associacao=self.somente_associacao)
                 self.concluido.emit(resultado)
             except Exception as erro:
                 # Nunca mostrar repr da porta/pacote, token ou senha, mesmo numa falha.
-                pasta = RAIZ / "artifacts" / "rosto_oled" / "wifi"
+                pasta = RAIZ / "artifacts" / ("iot" if alvo == "ventilador" else "rosto_oled") / "wifi"
                 pasta.mkdir(parents=True, exist_ok=True)
                 mensagem = str(erro) if isinstance(erro, (ConnectionError, TimeoutError, ValueError)) else "usb_indisponivel"
                 (pasta / "configuracao_falhou.json").write_text(
@@ -174,7 +262,7 @@ def main() -> None:
                 super().closeEvent(evento)
 
     janela = JanelaConfiguracao()
-    janela.setWindowTitle("Laylay — conectar o corpo ao Wi‑Fi")
+    janela.setWindowTitle("Laylay — conectar " + ("o ventilador" if alvo == "ventilador" else "o corpo") + " ao Wi‑Fi")
     janela.resize(510, 300)
     layout = QVBoxLayout(janela)
     aviso = QLabel("Digite a rede de 2,4 GHz e sua senha.\n"
@@ -196,6 +284,7 @@ def main() -> None:
     teste_rede = QCheckBox("Testar somente associação (hotspot; não ativar na Laylay)")
     teste_rede.setChecked(os.environ.get("LAYLAY_WIFI_TESTE_REDE") == "1")
     layout.addWidget(teste_rede)
+    teste_rede.setVisible(alvo == "corpo")
     status = QLabel("A placa deve permanecer conectada à USB durante a configuração.")
     status.setWordWrap(True)
     layout.addWidget(status)
@@ -205,7 +294,10 @@ def main() -> None:
 
     def iniciar() -> None:
         try:
-            preparar_pacote_wifi(ssid.text(), senha.text(), "0" * 64)
+            if alvo == "ventilador":
+                preparar_pacote_ventilador(ssid.text(), senha.text(), "0" * 16)
+            else:
+                preparar_pacote_wifi(ssid.text(), senha.text(), "0" * 64)
         except ValueError as erro:
             status.setText(str(erro))
             return
@@ -220,6 +312,14 @@ def main() -> None:
         tarefa.progresso.connect(status.setText)
 
         def terminou(resultado: dict[str, Any]) -> None:
+            if alvo == "ventilador":
+                host = resultado["host"]
+                if resultado["wifi_confirmado"]:
+                    status.setText(f"Rede salva em {host}. Leitura do relé confirmada pelo Wi‑Fi.")
+                else:
+                    status.setText(f"Rede salva na placa em {host}. A Laylay ainda não confirmou acesso pelo Wi‑Fi.")
+                botao.setText("Rede salva")
+                return
             if resultado.get("somente_associacao"):
                 status.setText(f"Associação confirmada! ESP32 recebeu {resultado['host']}.\n"
                                "Teste de rede concluído; conexão da Laylay não foi ativada.")
@@ -252,4 +352,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    main("ventilador" if sys.argv[1:] == ["ventilador"] else "corpo")

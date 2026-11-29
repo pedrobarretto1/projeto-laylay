@@ -57,6 +57,14 @@ def _decidir_ritmo(ritmo: Mapping[str, Any], emocao: int, nivel: int, agora: flo
         pontos["explorar"] += 10
     if carga >= 20000:
         escolhido, motivo = "descansar", "orcamento_de_movimento_recente"
+    elif ritmo.get("exploracao_chao") is True:
+        proximo = ritmo.get("duracao_proximo_passeio_ms")
+        if ritmo.get("espaco_para_explorar") is not True:
+            escolhido, motivo = "atenta", ritmo.get("bloqueio_exploracao") or "aguardando_espaco_para_explorar"
+        elif not (type(proximo) is int and 0 < proximo <= 5000 and carga + proximo <= 20000):
+            escolhido, motivo = "descansar", "orcamento_de_movimento_recente"
+        else:
+            escolhido, motivo = "explorar", "passeio_no_chao_com_espaco"
     elif (ritmo.get("momento_nome") in {"atenta", "descansar"}
           and float(ritmo.get("momento_ate", 0)) > agora):
         escolhido = ritmo["momento_nome"]
@@ -84,8 +92,13 @@ def decidir_intencao_corporal(conversa: Mapping[str, Any], atividade: Mapping[st
     agora = time.monotonic() if agora is None else agora
     emocao, nivel, _ = projetar_rosto(conversa)
     def resultado(nome: str, motivo: str, prioridade: int, mover: bool = False, proposta_id: str = "") -> IntencaoCorporal:
-        if mover and ritmo_corporal and ritmo_corporal.get("origem") == "ritmo_corporal_observado" and ritmo_corporal.get("motor_ms_60s", 0) >= 20000:
-            return _decidir_ritmo(ritmo_corporal, emocao, nivel, agora)
+        if mover and ritmo_corporal and ritmo_corporal.get("origem") == "ritmo_corporal_observado":
+            if nome == "explorar" and ritmo_corporal.get("exploracao_chao") is True:
+                ritmo = _decidir_ritmo(ritmo_corporal, emocao, nivel, agora)
+                if not ritmo.permite_movimento:
+                    return ritmo
+            elif ritmo_corporal.get("motor_ms_60s", 0) >= 20000:
+                return _decidir_ritmo(ritmo_corporal, emocao, nivel, agora)
         return IntencaoCorporal(nome, motivo, prioridade, emocao, nivel, mover, proposta_id)
     try:
         visual = construir_estado_visual(conversa_get=lambda c, p=None: conversa.get(c, p),

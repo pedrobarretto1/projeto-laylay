@@ -292,8 +292,20 @@
       action.innerHTML='<button class="tp-button active" data-mode="desktop">'+ico('island')+' Mostrar no desktop</button>';
       interfaceSection.append(action);
     }
-    const sourceGroups=['modelo','voz','perfil','interface'];
-    const groups=[['interface','Interface','Cores e movimento'],['modelo','Modelo','Provedor e inferência'],['voz','Voz','Interação e captura'],['perfil','Perfil','Sua presença']];
+    const rele=list(obj(obj(s.dashboard).iot).devices).find(device=>device.name==='rele_esp32');
+    const hardware=document.createElement('div');
+    hardware.innerHTML=section('Hardware',`
+      ${setting('Corpo da Laylay','Configure ou troque a rede pelo cabo USB. Se a porta estiver ocupada, mantenha o configurador aberto e feche a Laylay.',button('Configurar Wi-Fi por USB','corpo-wifi','',s.connected))}
+      ${setting('ESP32 do ventilador',rele?.esp32_lan_ip?'IP salvo '+rele.esp32_lan_ip:'Endereço padrão laylay-home.local',`<div class="tp-actions">
+        ${button('Configurar Wi-Fi por USB','esp32-usb','',s.connected&&!!rele)}
+        ${button('Conexão e teste','esp32-config','data-name="rele_esp32"',s.connected&&!!rele)}
+        ${button('Atualizar estado','iot-status','data-name="rele_esp32"',s.connected&&!!rele)}
+      </div>`)}
+      ${setting('Trocar a rede do ventilador','Segure BOOT por 3 segundos e conecte o PC à rede Laylay-Setup da placa. Depois abra o configurador Wi-Fi.',button('Abrir página de configuração','esp32-rede','',s.connected&&!!rele))}
+    `);
+    sections.push(hardware.firstElementChild);
+    const sourceGroups=['modelo','voz','perfil','interface','hardware'];
+    const groups=[['interface','Interface','Cores e movimento'],['modelo','Modelo','Provedor e inferência'],['voz','Voz','Interação e captura'],['perfil','Perfil','Sua presença'],['hardware','Hardware','Corpo e ventilador']];
     sections.forEach((section,index)=>{const id=sourceGroups[index];section.id=`pr-settings-${id}`;section.classList.add('pr-settings-group');section.hidden=ui.settingsGroup!==id;});
     return wrap('DO SEU JEITO','Configurações','Preferências organizadas, sem detalhes escondidos.',`<div class="pr-settings-layout settings-layout"><nav class="pr-settings-nav settings-nav" aria-label="Grupos de configuração">${groups.map(([id,label,description])=>`<button data-tp-action="settings-anchor" data-id="${id}" class="pr-settings-link ${ui.settingsGroup===id?'active':''}" aria-pressed="${ui.settingsGroup===id}" title="${description}"><strong>${label}</strong></button>`).join('')}</nav><div class="pr-settings-body setting-group">${sections.map(section=>section.outerHTML).join('')}</div></div>`);
   };
@@ -373,14 +385,18 @@
         <label class="tp-formfield">Cômodo<input name="room" value="${esc(d.room)}" maxlength="40" required></label>
         <label class="tp-formfield">Conexão<select name="transport">${options.map(([value,label])=>`<option value="${value}"${d.esp32_transport===value?' selected':''}>${label}</option>`).join('')}</select></label>
         <label class="tp-formfield">Nome anunciado por Bluetooth<input name="ble_name" value="${esc(d.esp32_ble_name)}" maxlength="20" required></label>
+        <label class="tp-formfield">IP local (opcional)<input name="lan_ip" value="${esc(d.esp32_lan_ip||'')}" maxlength="15" placeholder="192.168.100.77" autocomplete="off" spellcheck="false"><small>Use o IP mostrado pela placa. Vazio usa laylay-home.local. Ao salvar via Wi-Fi, a Laylay consulta o relé sem ligá-lo.</small></label>
         <p class="help-line">Para trocar a rede ou o nome anunciado pela placa, abra o painel do ESP32 e selecione “Abrir configuração do ESP32”.</p>
         ${button('Abrir painel do ESP32','esp32-panel','type="button"')}
       `,'Salvar',values=>action('iot_esp32_config','salvar configuração do ESP32',{
         device:d.name,display_name:values.get('display_name'),room:values.get('room'),
-        transport:values.get('transport'),ble_name:values.get('ble_name'),
+        transport:values.get('transport'),ble_name:values.get('ble_name'),lan_ip:values.get('lan_ip').trim(),
       }));
     }
     else if(a==='esp32-panel')action('iot_esp32_painel','abrir painel do ESP32',{device:'rele_esp32'});
+    else if(a==='esp32-rede')action('iot_esp32_rede','abrir configuração de rede do ventilador',{});
+    else if(a==='esp32-usb')action('iot_esp32_usb','configurar Wi-Fi do ventilador pela USB',{});
+    else if(a==='corpo-wifi')action('corpo_configurar_rede','abrir configuração de rede do corpo',{});
     else if(a.startsWith('iot-')){
       const d=list(obj(obj(s.dashboard).iot).devices).find(device=>device.name===name);
       if(!d)return;

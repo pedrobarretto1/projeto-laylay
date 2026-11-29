@@ -21,7 +21,7 @@ from mente_laylay.cognicao.evidencia_operacional import (
 from mente_laylay.iot.controlador import ControladorIoT
 from mente_laylay.iot.configuracao import ler_variavel_ambiente
 from mente_laylay.iot.persistencia import PersistenciaIoT
-from mente_laylay.iot.protocolos.esp32 import CHAVE_ESP32, HOST_PADRAO, ProtocoloESP32, TRANSPORTES
+from mente_laylay.iot.protocolos.esp32 import CHAVE_ESP32, ProtocoloESP32, TRANSPORTES, host_esp32, ip_local_esp32
 from mente_laylay.iot.protocolos.simulado import ProtocoloSimulado
 from mente_laylay.iot.protocolos.tuya import ProtocoloTuya
 from mente_laylay.iot.registro import (
@@ -147,14 +147,25 @@ class RuntimeIoT:
         )
 
     def abrir_painel_esp32(self) -> bool:
-        if self.registro.resolver("rele_esp32") is None:
+        dispositivo = self.registro.resolver("rele_esp32")
+        if dispositivo is None:
+            return False
+        try:
+            host = host_esp32(dispositivo)
+        except ValueError:
             return False
         chave = ler_variavel_ambiente(CHAVE_ESP32).strip()
         fragmento = f"#parear={quote(chave, safe='')}" if chave else ""
-        return webbrowser.open(f"http://{HOST_PADRAO}/{fragmento}")
+        return webbrowser.open(f"http://{host}/{fragmento}")
+
+    def abrir_configuracao_rede_esp32(self) -> bool:
+        if not self._esp32_habilitado:
+            return False
+        return webbrowser.open("http://192.168.4.1/")
 
     def configurar_esp32(
         self, dispositivo: str, nome: str, ambiente: str, transporte: str, nome_ble: str,
+        ip_local: str | None = None,
     ) -> bool:
         if not self._esp32_habilitado or dispositivo != "rele_esp32":
             return False
@@ -169,10 +180,23 @@ class RuntimeIoT:
             atual = self.registro.resolver(dispositivo)
             if atual is None or atual.protocolo != "esp32":
                 return False
+            configuracao = {**atual.configuracao, "transporte": transporte, "nome_ble": nome_ble}
+            if ip_local is not None:
+                try:
+                    if ip_local:
+                        configuracao["ip_local"] = ip_local_esp32(ip_local)
+                    else:
+                        configuracao.pop("ip_local", None)
+                except ValueError:
+                    return False
             novo = replace(
                 atual, nome_amigavel=nome, ambiente=ambiente,
-                configuracao={"transporte": transporte, "nome_ble": nome_ble},
+                configuracao=configuracao,
             )
+            if ip_local and transporte != "bluetooth":
+                consulta = replace(novo, configuracao={**configuracao, "transporte": "wifi"})
+                if not ProtocoloESP32().consultar_estado(consulta).ok:
+                    return False
             try:
                 self.registro.substituir(novo, persistir=self.persistencia.cadastrar)
             except ValueError:
@@ -216,6 +240,7 @@ class RuntimeIoT:
             if item.protocolo == "esp32":
                 publico["transporte_esp32"] = item.configuracao.get("transporte", "auto")
                 publico["nome_ble_esp32"] = item.configuracao.get("nome_ble", "Laylay Home")
+                publico["ip_local_esp32"] = item.configuracao.get("ip_local", "")
             estado_observado = self._estados_dashboard.get(item.nome)
             if isinstance(estado_observado, dict):
                 publico["estado_observado"] = dict(estado_observado)

@@ -18,7 +18,9 @@ Concessão, leitura e expressão continuam sendo contratos diferentes.
 - Parede: irritação, recuo250ms/PWM160, pausa100ms, até quatro giros por rodada
   (160/240/400/320ms/PWM170), alternando o lado após as duas primeiras tentativas.
   Para entre giros e exige três leituras novas de ambos os sensores, superfície
-  inferior<=120mm e frente>120mm ou inválida recente, antes de avançar400ms.
+  inferior<=120mm e frente válida>120mm antes de avançar400ms. A partir da
+  segunda tentativa, frente válida de pelo menos220mm permite ganhar
+  velocidade por até650ms. Frente desconhecida corta a saída.
   Sem saída, `ESPERA_BUSCA`: repousa4s e só recomeça com risco de parede ainda
   presente e concessão renovada. O relógio não apaga STOP/falhas/borda.
 - Se a borda deixou de existir mas uma parede permanece, três novas medições

@@ -15,6 +15,7 @@ from urllib.parse import quote
 
 import requests
 from mente_laylay.especialistas.saude_corporal import validar_identidade_corpo_usb
+from mente_laylay.cognicao.modelo_corporal import PERFIS_CORPORAIS
 
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
@@ -312,10 +313,10 @@ class ConfiguracaoAplicacaoRuntime:
         """Perfil humano da montagem; jamais inferido de emoção ou sensores."""
         _, valores = self._ler_env()
         valor = str(valores.get("LAYLAY_CORPO_PERFIL", os.environ.get("LAYLAY_CORPO_PERFIL", "bancada"))).strip()
-        return valor if valor in {"bancada", "rodas_suspensas"} else "bancada"
+        return valor if valor in PERFIS_CORPORAIS else "bancada"
 
     def definir_perfil_corporal(self, perfil: str) -> dict[str, Any]:
-        if perfil not in {"bancada", "rodas_suspensas"}:
+        if perfil not in PERFIS_CORPORAIS:
             raise ErroConfiguracaoAplicacao("Perfil corporal inválido.")
         self._escrever_env({"LAYLAY_CORPO_PERFIL": perfil})
         self._reinicio_pendente = True

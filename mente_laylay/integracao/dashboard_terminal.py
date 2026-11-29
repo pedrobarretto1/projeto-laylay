@@ -536,6 +536,7 @@ class DashboardTerminalRuntime:
                 if transporte in ("auto", "wifi", "bluetooth"):
                     dispositivos[-1]["esp32_transport"] = transporte
                     dispositivos[-1]["esp32_ble_name"] = _texto(item.get("nome_ble_esp32"), 20)
+                    dispositivos[-1]["esp32_lan_ip"] = _texto(item.get("ip_local_esp32"), 15)
         controles = bool(
             dispositivos and provedor_disponivel and modo in {"simulado", "tuya"}
         )

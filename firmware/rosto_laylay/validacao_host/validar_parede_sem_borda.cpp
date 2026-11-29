@@ -4,6 +4,7 @@
 #define LAYLAY_SENSORES_DISTANCIA 1
 #define LAYLAY_PROTECAO_CORPORAL 1
 #define LAYLAY_HABILITAR_MOTORES_BANCADA 1
+#define LAYLAY_PWM_MINIMO_MOTOR 170
 #include "../rosto_laylay.ino"
 void tickParede(uint32_t t,int mm=80,int status=0) {
   tempoSimulado=t;
@@ -35,5 +36,21 @@ int main() {
   tickParede(1200,250);atualizarRecuperacaoPerifericos(1200);
   tickParede(1800,250);atualizarRecuperacaoPerifericos(1800);
   assert(conectado && !recuperacaoPerifericosTentada);
+
+  processarLinha("HELLO 1 abcdef01");processarLinha("FACE 1 abcdef01 1 0 1 0 3500");
+  processarLinha("SENTRY 1 abcdef01 1 1 1500");
+  tickParede(1810,55);tickParede(2060,55);tickParede(2160,55);
+  tickParede(2162,55);tickParede(2164,55);tickParede(2320,55);
+  tickParede(2340,55);tickParede(2480,55);
+  assert(!strcmp(faseProtecao,"BUSCANDO") && tentativasBuscaProtecao==2);
+  tickParede(2482,55);tickParede(2484,55);tickParede(2720,250);
+  tickParede(2740,250);tickParede(2760,250);tickParede(2780,250);
+  assert(!strcmp(faseProtecao,"SEGUINDO"));
+  tickParede(2782,250);tickParede(2784,250);
+  assert(pwmEsquerdo==170 && pwmDireito==170);
+  tickParede(3020,250);
+  assert(pwmEsquerdo>170 && pwmEsquerdo==pwmDireito);
+  tickParede(3160,8190,4);
+  assert(!motorEmUso() && niveisGpio[PINO_NSLEEP]==LOW);
   puts("PAREDE_SEM_BORDA_GREEN: ausencia explicita, recuo, busca, saida, STOP e falha frontal");
 }

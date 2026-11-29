@@ -86,6 +86,14 @@ bool tentativaWifiIniciada = false;
 int servidorFd = -1, clienteFd = -1;
 bool mdnsIniciado = false;
 std::atomic<unsigned int> motivoDesconexaoWifi{0};
+// Diagnostic scan of the configured SSID only, with no session or motor.
+enum class EstadoSondaWifi { OCIOSA, PREPARANDO, BUSCANDO, PRONTA, AUSENTE, FALHA };
+EstadoSondaWifi sondaWifi = EstadoSondaWifi::OCIOSA;
+uint32_t inicioSondaWifi = 0;
+int32_t sondaRssi = -127, sondaCanal = 0, sondaAuth = -1;
+bool sondaWifiAtiva() {
+  return sondaWifi == EstadoSondaWifi::PREPARANDO || sondaWifi == EstadoSondaWifi::BUSCANDO;
+}
 #endif
 
 void invalidarSessao();
@@ -210,6 +218,39 @@ bool separarCamposWifi(const char *entrada, char *pacote, size_t capacidade, cha
   return !*cursor;
 }
 bool processarConfiguracaoWifi(const char *entrada, OrigemControle origem) {
+  if (!strcmp(entrada, "WIFI_SCAN 1") || !strcmp(entrada, "WIFI_SCAN_STATUS 1")) {
+    if (origem != OrigemControle::USB) { responderLinha("ERROR 1 WIFI_SCAN_USB"); return true; }
+#if LAYLAY_WIFI
+    if (!strcmp(entrada, "WIFI_SCAN 1")) {
+      if (!wifiConfigurado) { responderLinha("WIFI_SCAN 1 UNCONFIGURED"); return true; }
+      if (sondaWifiAtiva() || motorEmUso() || donoControle != OrigemControle::NENHUMA
+          || WiFi.status() == WL_CONNECTED || tcpClientePresente) {
+        responderLinha("WIFI_SCAN 1 BUSY"); return true;
+      }
+      WiFi.disconnect(false, false);
+      sondaWifi = EstadoSondaWifi::PREPARANDO; inicioSondaWifi = millis();
+      sondaRssi = -127; sondaCanal = 0; sondaAuth = -1;
+    }
+    switch (sondaWifi) {
+      case EstadoSondaWifi::PREPARANDO: case EstadoSondaWifi::BUSCANDO:
+        responderLinha("WIFI_SCAN 1 RUNNING"); break;
+      case EstadoSondaWifi::PRONTA:
+        responder("WIFI_SCAN 1 FOUND RSSI %ld CHANNEL %ld AUTH %ld\n", (long)sondaRssi, (long)sondaCanal, (long)sondaAuth); break;
+      case EstadoSondaWifi::AUSENTE: responderLinha("WIFI_SCAN 1 NOT_FOUND"); break;
+      case EstadoSondaWifi::FALHA: responderLinha("WIFI_SCAN 1 FAILED"); break;
+      default: responderLinha("WIFI_SCAN 1 IDLE"); break;
+    }
+#else
+    responderLinha("WIFI_SCAN 1 DISABLED");
+#endif
+    return true;
+  }
+#if LAYLAY_WIFI
+  if (sondaWifiAtiva() && (!strncmp(entrada, "WIFI_CONFIG", 11)
+      || (!strncmp(entrada, "WIFI_IP ", 8)))) {
+    responderLinha("ERROR 1 WIFI_SCAN_BUSY"); return true;
+  }
+#endif
   if (!strcmp(entrada, "WIFI_IP_STATUS 1") && origem == OrigemControle::USB) {
     if (!ipFixoDaRede()) responderLinha("WIFI_IP_STATUS 1 DHCP");
     else {
@@ -316,6 +357,34 @@ void atualizarWifi() {
   atualizarPrazoWifi();
 #if LAYLAY_WIFI
   if (!wifiConfigurado) return;
+  if (sondaWifiAtiva()) {
+    if (sondaWifi == EstadoSondaWifi::PREPARANDO) {
+      if (donoControle != OrigemControle::NENHUMA || motorEmUso()) {
+        sondaWifi = EstadoSondaWifi::FALHA;
+      } else if (millis() - inicioSondaWifi >= 500) {
+        WiFi.mode(WIFI_STA);
+        WiFi.scanDelete();
+        int16_t resultado = WiFi.scanNetworks(true, true, false, 120, 0, configWifi.ssid);
+        sondaWifi = resultado == WIFI_SCAN_RUNNING ? EstadoSondaWifi::BUSCANDO : EstadoSondaWifi::FALHA;
+        inicioSondaWifi = millis();
+      }
+    } else {
+      int16_t total = WiFi.scanComplete();
+      if (total >= 0) {
+        for (int i = 0; i < total && i < 256; ++i) {
+          if (WiFi.SSID(i) == configWifi.ssid && (sondaCanal == 0 || WiFi.RSSI(i) > sondaRssi)) {
+            sondaRssi = WiFi.RSSI(i); sondaCanal = WiFi.channel(i); sondaAuth = WiFi.encryptionType(i);
+          }
+        }
+        sondaWifi = sondaCanal ? EstadoSondaWifi::PRONTA : EstadoSondaWifi::AUSENTE;
+        WiFi.scanDelete();
+      } else if (total != WIFI_SCAN_RUNNING || millis() - inicioSondaWifi >= 15000) {
+        sondaWifi = EstadoSondaWifi::FALHA;
+      }
+    }
+    if (!sondaWifiAtiva()) { tentativaWifiIniciada = false; wifiConectando = false; }
+    return;
+  }
   bool conectadoAgora = WiFi.status() == WL_CONNECTED;
   if (!conectadoAgora) {
     if (wifiConectado) {

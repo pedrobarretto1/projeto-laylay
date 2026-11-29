@@ -32,9 +32,8 @@ a identidade USB e o perfil corporal que você já usa.
 
 Se o hotspot é gerenciado pela instalação original, defina
 `LAYLAY_CORPO_HOTSPOT_RAIZ` com o caminho absoluto daquela instalação.
-A cópia passa a verificar o processo e o recibo daquele gerenciador ao
-reconectar. A verificação continua exigindo o script esperado e a rede
-confirmada. O token do ESP32 continua sendo validado na conexão.
+A cópia verifica o processo e o recibo daquele gerenciador ao reconectar.
+A conexão continua exigindo a autenticação com o token do ESP32.
 
 ### Endereço fixo por rede
 
@@ -125,8 +124,10 @@ e confirmou na terceira tentativa. Nenhum MOTOR é enviado nesse fluxo;
 JSON só é ativado após rosto e parada. Teste RED canônico→GREEN usando o owner
 Python e TCP real também preserva falha permanente e SACK ausente.
 
-Pode abrir a Laylay normalmente enquanto a rede local estiver ativa. Para
-iniciar rede local e Laylay juntas nas próximas sessões, execute da raiz:
+Ao abrir a Laylay normalmente com o corpo em `AUTO` ou `WIFI`, o serviço do
+corpo prepara o hotspot local se o pareamento e o perfil de hotspot já
+estiverem provisionados. Em `AUTO`, a preferência USB continua valendo até
+uma reconexão. A rede local também pode ser iniciada pelo launcher explícito:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\firmware\rosto_laylay\iniciar_laylay_com_rosto.ps1 -HotspotLocal

@@ -15,6 +15,8 @@ from mente_laylay.cognicao.contratos_turno import ContratoPropostaPrincipal
 from mente_laylay.integracao.contrato_saida_estruturada import ContratoSaidaEstruturada
 
 INTENCOES_CORPORAIS = frozenset({"atenta", "interagir", "expressar", "comemorar", "reagir_falha", "explorar", "descansar"})
+PERFIL_EXPLORACAO_CHAO = "exploracao_chao"
+PERFIS_CORPORAIS = frozenset({"bancada", "rodas_suspensas", PERFIL_EXPLORACAO_CHAO})
 VALIDADE_OBJETIVO_CORPORAL_S = 120
 MAX_TURNOS_OBJETIVO_CORPORAL = 8
 

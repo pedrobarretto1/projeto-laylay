@@ -1214,6 +1214,7 @@ def sanitizar_dashboard_estado(
                     dispositivos_iot[-1]["esp32_ble_name"] = _texto_seguro(
                         item.get("esp32_ble_name"), 20,
                     )
+                    dispositivos_iot[-1]["esp32_lan_ip"] = _texto_seguro(item.get("esp32_lan_ip"), 15)
     iot_controles = bool(
         iot.get("controls_available") is True
         and iot_frescor == "fresh"
@@ -1489,7 +1490,10 @@ def validar_mensagem_cliente(
                 "iot_status": {"device"},
                 "iot_power": {"device", "state"},
                 "iot_brightness": {"device", "value"},
-                "iot_esp32_config": {"device", "display_name", "room", "transport", "ble_name"},
+                "iot_esp32_config": {"device", "display_name", "room", "transport", "ble_name", "lan_ip"},
+                "iot_esp32_rede": set(),
+                "iot_esp32_usb": set(),
+                "corpo_configurar_rede": set(),
                 "iot_esp32_painel": {"device"},
                 "iot_forget": {"device", "confirmed"},
                 "routine_cancel": {"name"},
@@ -1580,6 +1584,11 @@ def validar_mensagem_cliente(
                     if not isinstance(valor, str) or not 1 <= len(valor) <= limite or not valor.isprintable():
                         raise ErroProtocoloDesktop("configuração de ESP32 inválida")
                     payload[campo] = valor
+                if "lan_ip" in bruto_payload:
+                    ip = bruto_payload["lan_ip"]
+                    if not isinstance(ip, str) or len(ip) > 15 or (ip and not re.fullmatch(r"[0-9.]+", ip)):
+                        raise ErroProtocoloDesktop("IP local inválido")
+                    payload["lan_ip"] = ip
             if "state" in permitidos:
                 estado_iot = _texto_seguro(
                     bruto_payload.get("state"), 8,

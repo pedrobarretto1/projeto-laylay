@@ -31,7 +31,8 @@ class RedeLocalCorpoWindows:
                 or not arquivo.is_file() or not script.is_file()):
             return
         perfil = json.loads(arquivo.read_text(encoding='utf-8-sig'))
-        if perfil.get('modo') != 'hosted_network_temporario' or perfil.get('ssid') != 'Laylay-Corpo-PC':
+        if (not isinstance(perfil, dict) or perfil.get('modo') != 'hosted_network_temporario'
+                or perfil.get('ssid') != 'Laylay-Corpo-PC'):
             return
         recibo = self.raiz / 'artifacts' / 'rosto_oled' / 'wifi' / 'hotspot_windows.json'
         import psutil
