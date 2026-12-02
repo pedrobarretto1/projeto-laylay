@@ -273,6 +273,7 @@ def _executar_roteiro_por_atos(ctx, texto, roteiro, fala, tipo, fala_emitida, po
                 erros.append("ocorrência da proposta não está vigente; comandos restantes interrompidos.")
                 break
             contexto_etapa = dict(ctx, salvar_memoria=None)
+            m = None
             if etapa.obrigacao is not None:
                 tratados.append(etapa.indice)
                 prefixo = tuple(fontes)
@@ -308,7 +309,7 @@ def _executar_roteiro_por_atos(ctx, texto, roteiro, fala, tipo, fala_emitida, po
                 # Preservar também a publicação não vinculável. Se o vínculo
                 # falhar, o próximo ato deve fechar, não recuperar sucesso antigo.
                 fontes.append(observacao)
-                if etapa.obrigacao is not None:
+                if m is not None:
                     fontes[-1] = ExecucaoContextualVinculada(observacao, a, m)
             erros.extend(parcial.get("erros", ()))
             fala_emitida = parcial["fala_ja_emitida"]

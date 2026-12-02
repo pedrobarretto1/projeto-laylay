@@ -424,6 +424,12 @@ class RespostaIARuntime:
                     if enigma and not descartar_se_obsoleta() and emitir_curta(t, enigma) is True:
                         marcar_fase("tratado_enigma_numerico", conclusao_local=True)
                         return
+                    from mente_laylay.cognicao.presenca_conversacional import realizar_despedida_social
+
+                    despedida = realizar_despedida_social(t, plano=plano_local)
+                    if despedida and not descartar_se_obsoleta() and emitir_curta(t, despedida) is True:
+                        marcar_fase("tratado_social_despedida", conclusao_local=True)
+                        return
 
             if _get(ctx, "modo_chat", False) or _get(ctx, "conversa_ativa", False):
                 self._log("🗨️ [CHAT] Modo chat ativo, mas seguindo o mesmo cérebro para comandos e conversa.")

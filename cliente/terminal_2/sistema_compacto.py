@@ -122,8 +122,8 @@ class GraficoSistemaCompacto(QWidget):
         self.setProperty("compactSystemGraph", True)
         self.setProperty("metricTone", self._tom)
         self.setProperty("available", False)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMinimumWidth(58)
         self.setFixedHeight(18)
 
@@ -164,7 +164,7 @@ class GraficoSistemaCompacto(QWidget):
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         area = QRectF(self.rect()).adjusted(1.0, 3.0, -1.0, -3.0)
         if area.width() <= 2 or area.height() <= 2:
             return
@@ -184,7 +184,7 @@ class GraficoSistemaCompacto(QWidget):
             base.setAlpha(80)
             gradiente.setColorAt(0.0, topo)
             gradiente.setColorAt(1.0, base)
-            painter.setPen(Qt.NoPen)
+            painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(gradiente)
             posicoes = posicoes_historico_sistema(len(self._valores), barras=True)
             for posicao, valor in zip(posicoes, self._valores):
@@ -201,7 +201,7 @@ class GraficoSistemaCompacto(QWidget):
             for posicao, valor in zip(posicoes_historico_sistema(len(self._valores)), self._valores)
         ]
         if len(pontos) == 1:
-            painter.setPen(Qt.NoPen)
+            painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(cor)
             painter.drawEllipse(pontos[0], 1.5, 1.5)
             return
@@ -236,7 +236,7 @@ class LinhaSistemaCompacta(QFrame):
         self.nome.setObjectName("compactSystemMetricName")
         self.valor = QLabel("—")
         self.valor.setObjectName("compactSystemMetricValue")
-        self.valor.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.valor.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.valor.setMinimumWidth(52)
         self.grafico = GraficoSistemaCompacto(
             tom,
@@ -267,7 +267,7 @@ class CardSistemaCompacto(QFrame):
         self.titulo.setObjectName("compactSystemTitle")
         self.subtitulo = QLabel("tempo real")
         self.subtitulo.setObjectName("compactSystemHint")
-        self.subtitulo.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.subtitulo.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         cabecalho.addWidget(self.titulo)
         cabecalho.addStretch()
         cabecalho.addWidget(self.subtitulo)

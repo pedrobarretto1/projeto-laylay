@@ -19,6 +19,7 @@ from mente_laylay.cognicao.leitura_semantica_turno import normalizar_leitura_sem
 from mente_laylay.cognicao.guardiao_alegacoes import fala_adia_resposta_sem_continuacao
 from mente_laylay.cognicao.explicacao_fala_historica import avaliar_fala_historica
 from mente_laylay.cognicao.guardiao_realidade_pessoal import (
+    destacar_alternativa_autoral_conferivel,
     detectar_experiencia_pessoal_inventada,
     remover_trechos_de_realidade_inventada,
 )
@@ -567,7 +568,7 @@ def preparar_resposta_para_execucao(
     registrar_log = log or print
     texto = str(texto_usuario or "").strip()
     from mente_laylay.cognicao.suporte_autoria import (
-        capturar_autoria_revisada, montar_autoria_revisada,
+        capturar_autoria_revisada, montar_autoria_revisada, preservar_prefixo_autoral,
     )
     captura_turno = (str(plano_autoria.get("id") or "")
                      if plano_autoria.get("texto_usuario") == texto else "")
@@ -745,6 +746,30 @@ def preparar_resposta_para_execucao(
         detectar_experiencia_pessoal_inventada(fala_limpa, plano=plano_comunicacao)
         if not comandos else []
     )
+    if problemas_realidade:
+        contrato_fala = plano_comunicacao.get("contrato_fala") or {}
+        roteiro = contrato_fala.get("roteiro_concreto") or {}
+        atos = set(contrato_fala.get("atos") or ())
+        if (contrato_fala.get("origem") == "mente_unica"
+                and plano_comunicacao.get("autoriza_execucao") is False
+                and plano_comunicacao.get("texto_usuario") == texto
+                and not plano_comunicacao.get("requer_execucao")
+                and roteiro.get("estrategia") == "resposta_direta"
+                and atos == {"conversa", "pergunta"}):
+            nucleo = destacar_alternativa_autoral_conferivel(fala_limpa, plano=plano_comunicacao)
+            autoria_nucleo = preservar_prefixo_autoral(resposta_bruta, nucleo, suporte_inicial) if nucleo else None
+            if autoria_nucleo:
+                from mente_laylay.cognicao.plano_turno import verificar_fala_turno
+
+                revisao = verificar_fala_turno(nucleo,
+                    plano={**plano_comunicacao, "autoria_revisada_proposta": autoria_nucleo}, origem="ia_final")
+                if revisao.get("aceita") and revisao.get("fala") == nucleo:
+                    autoria_atual = autoria_nucleo
+                    reescrita_aceita = True
+                    fala_limpa = nucleo
+                    bot_raw = json.dumps({"fala": nucleo, "comandos": []}, ensure_ascii=False)
+                    problemas_realidade = []
+                    comunicacao_autocorrigida = True
     if problemas_realidade and callable(enviar_mensagem_cb):
         registrar_log(
             "🧷 [IA:REALIDADE] pedindo reescrita à LLM | "
@@ -1071,10 +1096,16 @@ def preparar_resposta_para_execucao(
                 ultima_resposta=ultima_resposta_comunicacao,
                 entrada_usuario_repetida=entrada_usuario_repetida,
             ).get("aceita"):
-                autoria_atual = autoria_local
-                reescrita_aceita = True
-                fala_reparada = autoria_local.fala_original
-                registrar_log("🧭 [COMUNICAÇÃO] lacuna preenchida localmente antes de pedir reparo.")
+                from mente_laylay.cognicao.plano_turno import verificar_fala_turno
+
+                verificacao = verificar_fala_turno(autoria_local.fala_original,
+                    plano={**plano_comunicacao, "autoria_revisada_proposta": autoria_local},
+                    ultima_resposta=ultima_resposta_comunicacao)
+                if verificacao.get("aceita") and verificacao.get("fala") == autoria_local.fala_original:
+                    autoria_atual = autoria_local
+                    reescrita_aceita = True
+                    fala_reparada = autoria_local.fala_original
+                    registrar_log("🧭 [COMUNICAÇÃO] autoria parcial validada antes de pedir reparo.")
         if not somente_consultiva and not fala_reparada and callable(enviar_mensagem_cb):
             try:
                 pacote_reparo = montar_pacote_reparo_comunicacao(

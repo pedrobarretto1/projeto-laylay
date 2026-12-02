@@ -17,6 +17,10 @@ from mente_laylay.integracao.contrato_saida_estruturada import ContratoSaidaEstr
 INTENCOES_CORPORAIS = frozenset({"atenta", "interagir", "expressar", "comemorar", "reagir_falha", "explorar", "descansar"})
 PERFIL_EXPLORACAO_CHAO = "exploracao_chao"
 PERFIS_CORPORAIS = frozenset({"bancada", "rodas_suspensas", PERFIL_EXPLORACAO_CHAO})
+TRACAO_CICLO_EXPLORACAO_MS = 15000
+REPOUSO_CICLO_EXPLORACAO_S = 5
+ORCAMENTO_EXPLORACAO_60S_MS = 3 * TRACAO_CICLO_EXPLORACAO_MS
+PRAZO_TRECHO_EXPLORACAO_S = 7
 VALIDADE_OBJETIVO_CORPORAL_S = 120
 MAX_TURNOS_OBJETIVO_CORPORAL = 8
 
@@ -192,8 +196,14 @@ def formatar_realidade_corporal(modelo: Mapping[str, Any] | None, *, limite_hist
             fatos["intencao_em_curso"]["objetivo_curto"] = {
                 k:intencao["objetivo_curto"][k] for k in ("proposito","criterio_conclusao","estado")
                 if k in intencao["objetivo_curto"]}
+    vivencia = modelo.get("vivencia_incorporada")
+    if isinstance(vivencia, Mapping) and vivencia.get("autoriza_execucao") is False and vivencia.get("experiencias_recentes"):
+        fatos["vivencia_incorporada"] = vivencia
     # A correlação muda a cada turno; mantê-la ao fim preserva o prefixo dos
     # fatos inalterados para o cache do provedor, sem reutilizar estado antigo.
+    motivacao=modelo.get("estado_incorporado")
+    if isinstance(motivacao,Mapping) and motivacao.get("origem")=="motivacao_corporal_observada" and motivacao.get("observado") is True:
+        fatos["estado_incorporado"]={k:motivacao[k] for k in ("paciencia","curiosidade","disposicao","frustracao","ultimo_marco")}
     if "turno_id" in fatos:
         fatos["turno_id"] = fatos.pop("turno_id")
     retrato = (
@@ -202,6 +212,15 @@ def formatar_realidade_corporal(modelo: Mapping[str, Any] | None, *, limite_hist
         + ("\nSou a Laylay, no PC e neste corpo robótico conectado (OLED/motores). " if modelo.get("conectada") is True
            else "\nCorpo desconectado: não alegue acesso atual a tela/motores. ")
     )
+    if fatos.get("estado_incorporado"):
+        retrato+=("Motivacao corporal interna, nao leitura fisica: conversa e vivencias influenciam minha iniciativa. "
+            "Mantenha a personalidade e expresse apenas o estado causal vigente, sem inventar emocoes ou atribuir culpa. "
+            "Nao exponha porcentagens internas nem force comentarios corporais, salvo se perguntado. ")
+    if fatos.get("vivencia_incorporada"):
+        retrato += ("Use minhas vivências recentes como experiências da própria Laylay, não de outro aparelho. "
+            "Se pertinentes à conversa, conecte-as naturalmente à personalidade e emoção; "
+            "não mencione a toda hora, não atribua intenção ou culpa ao usuário sem evidência. "
+            "O passado não descreve necessariamente o presente. ")
     if _corpo_desconectado_sem_observacoes(fatos):
         return retrato + (
             "Emoção é expressiva. Sem observação física, não afirme movimento, "
@@ -286,6 +305,7 @@ def formatar_modelo_corporal(modelo: Mapping[str, Any] | None) -> str:
         "Não copie o retrato. Redija a resposta com naturalidade, sem termos técnicos. "
         "Com companhia_ativa=false, omita intencao_corporal. Quando ativa, use esse campo fora de fala "
         "e apenas se o schema permitir. "
+        "Estados internos curiosa, observar e recompor são decisões do corpo, não nomes de proposta. "
         "Escolha nome: atenta (foco), interagir (conversa), expressar (emoção causal), comemorar (sucesso confirmado do pedido), "
         "reagir_falha (falha do pedido), explorar (passeio), descansar (sossego). "
         "Se o pedido continua o assunto de objetivo_contexto e objetivo_para_continuar.continuidade_disponivel=true, "

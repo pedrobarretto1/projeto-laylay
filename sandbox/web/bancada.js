@@ -14,11 +14,13 @@ const dicas = {
   pegar: 'Arraste a Laylay para pegar e solte para apoiar. Arraste o obstáculo para dentro do feixe.',
   girar: 'Arraste a caixa ou a alça da frente em torno do centro do corpo para girar.',
   inclinar: 'Arraste a caixa para os lados ou para cima e para baixo. Use Nivelar para voltar à posição inicial.',
+  parede: 'Arraste em uma área vazia para desenhar uma parede. Clique nela para selecionar ou arraste para mover.',
 };
 
 let modo = 'pegar';
 let cena = null;
 let gesto = null;
+let paredeSelecionada = -1;
 let fila = null;
 let geracao = 0;
 let gravando = false;
@@ -64,6 +66,7 @@ function alterarConexao(estado, mensagem, aviso = '') {
   elementos.aviso.hidden = !aviso;
   texto(elementos.aviso, aviso);
   elementos.nivelar.disabled = elementos.reiniciar.disabled = !cena || !!aviso;
+  elementos['remover-parede'].disabled = !!aviso || !cena?.paredes?.[paredeSelecionada];
 }
 
 async function requisitar(caminho, opcoes) {
@@ -104,14 +107,18 @@ function enfileirar(mudanca) {
   ++geracao;
   if (mudanca.reset) {
     fila = { reset: true };
+    cena.paredes = [];
+    paredeSelecionada = -1;
   } else {
     fila ??= {};
+    if (mudanca.paredes) cena.paredes = fila.paredes = mudanca.paredes;
     for (const nome of ['corpo', 'obstaculo']) {
       if (!mudanca[nome]) continue;
       fila[nome] = { ...fila[nome], ...mudanca[nome] };
       Object.assign(cena[nome], mudanca[nome]);
     }
   }
+  elementos['remover-parede'].disabled = !cena.paredes?.[paredeSelecionada];
   atualizarLeituras();
   pintar();
   agendarEscrita();
@@ -157,7 +164,10 @@ function atualizarLeituras() {
     PROTESTO_LATERAL: 'Resmungando · de lado', PROTESTO_VERTICAL: 'Resmungando · em pé',
     PROTESTO_INVERTIDA: 'Resmungando · de ponta-cabeça' };
   texto(elementos['manuseio-fase'], nomesPostura[fase] || fase?.toLowerCase() || '—');
-  texto(elementos.protecao, protecao || '—');
+  const fases = { RECUANDO: 'Recuando', PAUSA: 'Conferindo espaço', BUSCANDO: 'Procurando passagem',
+    GIRANDO: 'Girando', CONFERINDO: 'Conferindo passagem', VERIFICANDO: 'Conferindo novo rumo',
+    SEGUINDO: 'Seguindo em frente', ESPERA_BUSCA: 'Aguardando espaço' };
+  texto(elementos.protecao, fases[firmware.fase_protecao] || protecao || '—');
   elementos.frente.dataset.alerta = numero(frente_mm) && frente_mm <= 100 ? 'sim' : '';
   texto(elementos.pwm, numero(pwm_esq) && numero(pwm_dir) ? `${pwm_esq} · ${pwm_dir}` : '—');
   texto(elementos.ultima, ultima_linha || '—');
@@ -383,6 +393,16 @@ function pintar() {
   pintarGrade();
   if (!cena) return;
   pintarFeixe(cena.corpo, cena.firmware);
+  for (const [indice, parede] of (cena.paredes || []).entries()) {
+    desenho.lineWidth = indice === paredeSelecionada ? .6 : .3;
+    caixa(parede.x, parede.y, parede.largura, parede.altura, .45,
+      '#536267', indice === paredeSelecionada ? '#ffd48e' : '#a4c3c3');
+  }
+  if (gesto?.rascunho) {
+    const p = gesto.rascunho;
+    desenho.lineWidth = .45;
+    caixa(p.x, p.y, p.largura, p.altura, .45, '#ffd48e40', '#ffd48e');
+  }
   pintarObstaculo(cena.obstaculo);
   const agora = performance.now();
   const { roll, pitch } = cena.corpo;
@@ -431,8 +451,24 @@ function anguloEmTorno(ponto, centro) {
 }
 
 function comecarGesto(evento) {
-  if (gesto || (evento.button !== 0 && evento.pointerType === 'mouse')) return;
+  if (!cena || gesto || (evento.button !== 0 && evento.pointerType === 'mouse')) return;
   const ponto = pontoNaArena(evento);
+  if (modo === 'parede') {
+    const paredes = cena.paredes || [];
+    paredeSelecionada = paredes.findLastIndex(p => ponto.x >= p.x && ponto.x <= p.x + p.largura
+      && ponto.y >= p.y && ponto.y <= p.y + p.altura);
+    if (paredeSelecionada === -1 && paredes.length >= 24) {
+      texto(elementos.dica, 'A arena aceita até 24 paredes. Remova uma para adicionar outra.');
+      return;
+    }
+    texto(elementos.dica, dicas.parede);
+    gesto = { id: evento.pointerId, alvo: 'parede', ponto, inicial: paredes[paredeSelecionada] };
+    arena.focus({ preventScroll: true });
+    arena.setPointerCapture(evento.pointerId);
+    elementos['remover-parede'].disabled = paredeSelecionada < 0;
+    pintar();
+    return;
+  }
   const alvo = alvoNoPonto(ponto);
   if (!alvo) return;
   const inicial = { ...cena[alvo] };
@@ -450,6 +486,23 @@ function moverGesto(evento) {
   const { alvo, inicial, ponto: origem } = gesto;
   const dx = ponto.x - origem.x;
   const dy = ponto.y - origem.y;
+  if (alvo === 'parede') {
+    const x = limitar(ponto.x, 0, LARGURA);
+    const y = limitar(ponto.y, 0, ALTURA);
+    if (inicial && Math.hypot(dx, dy) >= .5) {
+      gesto.rascunho = { ...inicial,
+        x: limitar(inicial.x + dx, 0, LARGURA - inicial.largura),
+        y: limitar(inicial.y + dy, 0, ALTURA - inicial.altura) };
+    } else if (!inicial) {
+      const ox = limitar(origem.x, 0, LARGURA - 2);
+      const oy = limitar(origem.y, 0, ALTURA - 2);
+      gesto.rascunho = { x: limitar(Math.min(ox, x), 0, LARGURA - 2),
+        y: limitar(Math.min(oy, y), 0, ALTURA - 2),
+        largura: Math.max(2, Math.abs(x - ox)), altura: Math.max(2, Math.abs(y - oy)) };
+    }
+    pintar();
+    return;
+  }
   if (alvo === 'obstaculo' || gesto.modo === 'pegar') {
     const margem = alvo === 'obstaculo' ? inicial.raio : 11;
     enfileirar({ [alvo]: { x: limitar(inicial.x + dx, margem, LARGURA-margem),
@@ -466,11 +519,28 @@ function moverGesto(evento) {
 
 function encerrarGesto(evento) {
   if (!gesto || (evento && gesto.id !== evento.pointerId)) return;
-  const { alvo, id } = gesto;
+  const { alvo, id, rascunho } = gesto;
   gesto = null;
   arena.dataset.puxando = '';
   if (arena.hasPointerCapture(id)) arena.releasePointerCapture(id);
   if (alvo === 'corpo') enfileirar({ corpo: { segurando: false } });
+  if (alvo === 'parede') {
+    if (rascunho && evento?.type === 'pointerup') {
+      const paredes = [...(cena.paredes || [])];
+      if (paredeSelecionada < 0) paredeSelecionada = paredes.length;
+      paredes[paredeSelecionada] = rascunho;
+      enfileirar({ paredes });
+    } else {
+      pintar();
+    }
+  }
+}
+
+function removerParede() {
+  if (gesto || !cena?.paredes?.[paredeSelecionada]) return;
+  const paredes = cena.paredes.filter((_, indice) => indice !== paredeSelecionada);
+  paredeSelecionada = -1;
+  enfileirar({ paredes });
 }
 
 function selecionarModo(valor) {
@@ -482,12 +552,18 @@ function selecionarModo(valor) {
 
 function interagirComTeclado(evento) {
   if (evento.altKey || evento.metaKey || evento.ctrlKey) return;
-  const escolha = { '1': 'pegar', '2': 'girar', '3': 'inclinar' }[evento.key];
+  const escolha = { '1': 'pegar', '2': 'girar', '3': 'inclinar', '4': 'parede' }[evento.key];
   if (escolha) {
     selecionarModo(escolha);
     return;
   }
   if (!cena || gesto) return;
+  if (modo === 'parede' && evento.key === 'Delete') {
+    evento.preventDefault();
+    removerParede();
+    return;
+  }
+  if (modo === 'parede') return;
   const { corpo, obstaculo } = cena;
   if (evento.key.toLowerCase() === 'n') {
     nivelar();
@@ -635,6 +711,7 @@ async function salvarEAplicar() {
 for (const botao of modos) botao.addEventListener('click', () => selecionarModo(botao.dataset.modo));
 elementos.nivelar.addEventListener('click', nivelar);
 elementos.reiniciar.addEventListener('click', () => enfileirar({ reset: true }));
+elementos['remover-parede'].addEventListener('click', removerParede);
 elementos['abrir-arena'].addEventListener('click', () => selecionarVista('arena'));
 elementos['abrir-editor'].addEventListener('click', () => selecionarVista('editor'));
 seletorFirmware.addEventListener('change', () => abrirArquivo(seletorFirmware.value));

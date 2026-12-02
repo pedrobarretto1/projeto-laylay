@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from ipaddress import IPv4Address
+from ipaddress import IPv4Address, IPv4Network
+import hmac
 import json
 from pathlib import Path
 import re
+import secrets
 import socket
+import threading
 import time
 import os
 import subprocess
@@ -14,6 +17,8 @@ from typing import Any
 
 
 CAMINHO_CONFIGURACAO_WIFI = Path(__file__).resolve().parents[2] / "memoria" / "corpo_wifi.json"
+_BUSCA_CORPO_EM_ANDAMENTO = threading.Lock()
+_REDES_LOCAIS = tuple(IPv4Network(rede) for rede in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 
 class RedeLocalCorpoWindows:
@@ -130,8 +135,9 @@ def carregar_configuracao_corpo_wifi(caminho: Path | str) -> ConfiguracaoCorpoWi
 
 class FluxoCorpoTcp:
     """A mesma interface read/write/close da USB; EOF nunca significa timeout."""
-    def __init__(self, conexao: socket.socket) -> None:
+    def __init__(self, conexao: socket.socket, endpoint: str = "") -> None:
         self._conexao = conexao
+        self.endpoint = endpoint
         self._conexao.settimeout(.1)
 
     def read(self, quantidade: int) -> bytes:
@@ -158,32 +164,95 @@ class FluxoCorpoTcp:
         self._conexao.close()
 
 
-def abrir_corpo_tcp(configuracao: ConfiguracaoCorpoWifi) -> FluxoCorpoTcp:
-    """Abre IPv4 sem DNS e autentica antes de entregar o fluxo ao owner do protocolo."""
+def _ler_resposta_tcp(fluxo: FluxoCorpoTcp) -> bytes:
+    prazo = time.monotonic() + .8
+    recebido = bytearray()
+    while time.monotonic() < prazo:
+        recebido.extend(fluxo.read(128))
+        if len(recebido) > 128:
+            raise ConnectionError("autenticacao_corpo_rejeitada")
+        if b"\n" in recebido:
+            linha, _, resto = recebido.partition(b"\n")
+            if not resto:
+                return linha.rstrip(b"\r")
+            raise ConnectionError("autenticacao_corpo_rejeitada")
+    raise TimeoutError("autenticacao_corpo_expirada")
+
+
+def _autenticar_endereco_descoberto(fluxo: FluxoCorpoTcp, token: str) -> None:
+    cliente = secrets.token_hex(16).encode("ascii")
+    fluxo.write(b"WIFI_HELLO 1 " + cliente + b"\n")
+    resposta = re.fullmatch(rb"WIFI_CHALLENGE 1 ([0-9a-f]{32}) ([0-9a-f]{64})", _ler_resposta_tcp(fluxo))
+    if not resposta:
+        raise ConnectionError("desafio_wifi_do_corpo_indisponivel")
+    servidor, prova = resposta.groups()
+    nonces = b":" + cliente + b":" + servidor
+    chave = token.encode("ascii")
+    esperada = hmac.digest(chave, b"WIFI:S" + nonces, "sha256").hex().encode("ascii")
+    if not hmac.compare_digest(esperada, prova):
+        raise ConnectionError("identidade_wifi_descoberta_nao_confirmada")
+    cliente_prova = hmac.digest(chave, b"WIFI:C" + nonces, "sha256").hex().encode("ascii")
+    fluxo.write(b"WIFI_AUTH 1 " + cliente_prova + b"\n")
+
+
+def _abrir_corpo_no_endereco(configuracao: ConfiguracaoCorpoWifi, host: str, *, descoberto: bool) -> FluxoCorpoTcp:
     conexao = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         conexao.settimeout(.8)
         try:
-            conexao.connect((configuracao.host, configuracao.porta))
+            conexao.connect((host, configuracao.porta))
         except OSError:
             raise ConexaoCorpoIndisponivel('conexao_corpo_indisponivel') from None
         conexao.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        fluxo = FluxoCorpoTcp(conexao)
-        fluxo.write(f"AUTH 1 {configuracao.token}\n".encode("ascii"))
-        prazo = time.monotonic() + .8
-        recebido = bytearray()
-        while time.monotonic() < prazo:
-            recebido.extend(fluxo.read(128))
-            if len(recebido) > 128:
-                raise ConnectionError("autenticacao_corpo_rejeitada")
-            if b"\n" in recebido:
-                linha, _, restante = recebido.partition(b"\n")
-                if linha.rstrip(b"\r") != b"AUTH_OK 1" or restante:
-                    raise ConnectionError("autenticacao_corpo_rejeitada")
-                return fluxo
-        raise TimeoutError("autenticacao_corpo_expirada")
+        fluxo = FluxoCorpoTcp(conexao, f"{host}:{configuracao.porta}")
+        if descoberto:
+            _autenticar_endereco_descoberto(fluxo, configuracao.token)
+        else:
+            fluxo.write(f"AUTH 1 {configuracao.token}\n".encode("ascii"))
+        if _ler_resposta_tcp(fluxo) != b"AUTH_OK 1":
+            raise ConnectionError("autenticacao_corpo_rejeitada")
+        return fluxo
     except Exception as erro:
         conexao.close()
         if isinstance(erro, (ConnectionError, TimeoutError)):
             raise
         raise ConnectionError("conexao_corpo_falhou") from None
+
+
+def _descobrir_enderecos_corpo(hostname: str) -> list[str]:
+    if not _BUSCA_CORPO_EM_ANDAMENTO.acquire(blocking=False):
+        return []
+    enderecos: list[str] = []
+    terminado = threading.Event()
+
+    def resolver() -> None:
+        try:
+            for _, _, _, _, (ip, _) in socket.getaddrinfo(hostname, None, socket.AF_INET, socket.SOCK_STREAM):
+                if any(IPv4Address(ip) in rede for rede in _REDES_LOCAIS) and ip not in enderecos:
+                    enderecos.append(ip)
+        except OSError:
+            pass
+        finally:
+            _BUSCA_CORPO_EM_ANDAMENTO.release()
+            terminado.set()
+
+    try:
+        threading.Thread(target=resolver, daemon=True, name="DescobertaCorpoWifi").start()
+    except RuntimeError:
+        _BUSCA_CORPO_EM_ANDAMENTO.release()
+        return []
+    return enderecos[:3] if terminado.wait(.8) else []
+
+
+def abrir_corpo_tcp(configuracao: ConfiguracaoCorpoWifi) -> FluxoCorpoTcp:
+    """Usa o IP pareado ou recupera um IP anunciado com prova mútua."""
+    try:
+        return _abrir_corpo_no_endereco(configuracao, configuracao.host, descoberto=False)
+    except ConexaoCorpoIndisponivel:
+        for host in _descobrir_enderecos_corpo(configuracao.hostname):
+            if host != configuracao.host:
+                try:
+                    return _abrir_corpo_no_endereco(configuracao, host, descoberto=True)
+                except OSError:
+                    continue
+        raise

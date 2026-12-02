@@ -33,7 +33,8 @@ class CorpoMotorRuntime:
         self.observar_resultado_cb = observar_resultado_cb
         self.observar_corpo_cb: Callable[[], Any] | None = None
         self.experiencias = criar_experiencia_corporal_runtime(estado=estado,
-            diagnostico_getter=lambda: self.transporte.diagnostico(), relatar_falha=registrar_falha_cb)
+            diagnostico_getter=lambda: self.transporte.diagnostico(), relatar_falha=registrar_falha_cb,
+            prioridade_interacao_getter=prioridade_interacao_getter)
         self.companhia = CompanhiaCorporalRuntime(corpo=self, estado=estado,
             companhia_bancada_ao_iniciar=companhia_bancada_ao_iniciar,
             passeio_bancada_ao_iniciar=passeio_bancada_ao_iniciar,
@@ -97,6 +98,9 @@ class CorpoMotorRuntime:
         from mente_laylay.cognicao.decisao_turno import motivo_incoerencia_contratos_turno
         from mente_laylay.memoria_mental.atividade_operacional_runtime import projetar_execucao_operacional
         from mente_laylay.especialistas.rosto_oled_runtime import projetar_rosto, EMOCOES_ROSTO
+        from mente_laylay.emocoes.incorporacao_corporal import vivencia_incorporada
+        from mente_laylay.emocoes.estado_incorporado import retrato_incorporado, sincronizar_motivacao_social
+        sincronizar_motivacao_social(self.estado)
         diag = self.transporte.diagnostico()
         with self.companhia._lock:
             c = dict(self.companhia._concessao or {})
@@ -143,6 +147,7 @@ class CorpoMotorRuntime:
         protecao = dict(sensores.get("protecao") or {})
         if conectada and sensores.get("suportado"):
             condicao = ("percepcao_expirada" if not sensores.get("recente") else
+                "descanso_busca_esgotada" if protecao.get("fase")=="FRUSTRADA" else
                 "evadindo_risco" if protecao.get("reflexo_ativo") else
                 "risco_detectado" if protecao.get("risco") != "NENHUM" else condicao)
         if conectada and inercial.get("bloqueio_manuseio"):
@@ -160,6 +165,8 @@ class CorpoMotorRuntime:
                 "protecao": protecao, "reacao_expressiva": protecao.get("reacao_expressiva", ""),
                 "origem": "diagnostico_firmware", "autoriza_execucao": False},
             "experiencia": experiencia,
+            "vivencia_incorporada": vivencia_incorporada(mental_atual, diag),
+            "estado_incorporado": retrato_incorporado(mental_atual),
             "intencao_em_curso": intencao_atual,
             "objetivo_para_continuar": referencia or intencao_atual,
             "percepcao_fisica": {"deslocamento": "nao_medido", "contato": "nao_medido",

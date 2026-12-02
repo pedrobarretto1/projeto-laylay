@@ -55,6 +55,8 @@ def aguardar_linha(porta: Any, aceitar: Callable[[str], bool], prazo: float) -> 
             texto = linha.rstrip(b"\r").decode("ascii", errors="replace")
             if aceitar(texto):
                 return texto
+            if texto == "ERROR 1 WIFI_PERFIS_CHEIOS":
+                raise ConnectionError("O corpo já tem duas redes salvas. Você pode atualizar uma delas pelo nome.")
             if texto.startswith("ERROR "):
                 raise ConnectionError("A placa recusou a configuração; confira o firmware instalado.")
     raise TimeoutError("A placa não confirmou dentro do prazo.")

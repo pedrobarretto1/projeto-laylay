@@ -206,6 +206,10 @@ portanto não promete parada mecânica instantânea.
 `MACK` é um receipt correlacionado da configuração de GPIO/PWM no firmware.
 Ele não mede tensão, corrente, rotação ou deslocamento. Não retransmita
 comandos de movimento para compensar ausência de ACK; corte e investigue.
+Se o sentido físico estiver invertido, ajuste somente o canal correspondente
+com `LAYLAY_POLARIDADE_MOTOR_ESQUERDO=-1` ou
+`LAYLAY_POLARIDADE_MOTOR_DIREITO=-1` no perfil da compilação.
+O comando de avanço continua com PWM positivo, inclusive nos reflexos.
 O Monitor Serial precisa ter exclusividade da COM, com a Laylay fechada.
 A futura integração terá um único owner serial compartilhado entre rosto
 e movimento.

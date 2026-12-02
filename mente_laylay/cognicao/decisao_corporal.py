@@ -5,8 +5,9 @@ import time
 import math
 from typing import Any, Mapping
 from mente_laylay.especialistas.rosto_oled_runtime import projetar_rosto
+from mente_laylay.cognicao.ritmo_incorporado import escolher_ritmo_chao
 from mente_laylay.integracao.politicas_composicao import construir_estado_visual
-from mente_laylay.cognicao.modelo_corporal import resultado_operacional_do_plano
+from mente_laylay.cognicao.modelo_corporal import ORCAMENTO_EXPLORACAO_60S_MS, resultado_operacional_do_plano
 from mente_laylay.memoria_mental.atividade_operacional_runtime import (
     projetar_execucao_operacional, projetar_sucesso_operacional, projetar_falha_operacional,
 )
@@ -30,6 +31,9 @@ def planejar_objetivo_curto(decisao: IntencaoCorporal, *, agora: float) -> dict[
     propositos = {
         "atenta": "acompanhar_a_atividade_sem_disputar_atencao",
         "descansar": "ficar_quietinha",
+        "curiosa": "avaliar_uma_nova_iniciativa_sem_mover",
+        "observar": "acompanhar_as_leituras_do_ambiente_em_quietude",
+        "recompor": "aguardar_estabilidade_do_proprio_corpo",
         "interagir": "acompanhar_a_conversa_com_um_gesto",
         "expressar": "expressar_a_emocao_causal_e_acomodar",
         "comemorar": "comemorar_um_resultado_confirmado_e_acomodar",
@@ -37,10 +41,11 @@ def planejar_objetivo_curto(decisao: IntencaoCorporal, *, agora: float) -> dict[
         "explorar": "experimentar_um_movimento_e_reavaliar_o_ambiente",
     }
     mover = decisao.permite_movimento
-    duracao = 30 if mover else max(10, min(90, decisao.duracao_momento_s or 45))
+    duracao = (max(8,min(30,decisao.duracao_momento_s or 30)) if mover else
+        max(3,min(90,decisao.duracao_momento_s or 45)))
     return {"proposito": propositos[decisao.nome], "causa": decisao.motivo,
         "criterio_conclusao": "gesto_e_parada_confirmados" if mover else "prazo_ou_mudanca_de_contexto",
-        "ate_monotonic": agora + duracao, "estado": "proposto" if mover else "mantendo_quietude",
+        "ate_monotonic": agora + duracao + (7 if mover and decisao.nome=="explorar" else 0), "estado": "proposto" if mover else "mantendo_quietude",
         "autoriza_execucao": False, "prova_deslocamento": False}
 
 
@@ -55,16 +60,12 @@ def _decidir_ritmo(ritmo: Mapping[str, Any], emocao: int, nivel: int, agora: flo
         pontos["explorar"] += 30
     if emocao == 1 and nivel >= 2:
         pontos["explorar"] += 10
+    if ritmo.get("exploracao_chao") is True:
+        escolhido,motivo,duracao,pontos_chao=escolher_ritmo_chao(ritmo,emocao,nivel,agora)
+        return IntencaoCorporal(escolhido,motivo,30,emocao,nivel,escolhido=="explorar",
+            pontuacoes=tuple(pontos_chao.items()),duracao_momento_s=duracao)
     if carga >= 20000:
         escolhido, motivo = "descansar", "orcamento_de_movimento_recente"
-    elif ritmo.get("exploracao_chao") is True:
-        proximo = ritmo.get("duracao_proximo_passeio_ms")
-        if ritmo.get("espaco_para_explorar") is not True:
-            escolhido, motivo = "atenta", ritmo.get("bloqueio_exploracao") or "aguardando_espaco_para_explorar"
-        elif not (type(proximo) is int and 0 < proximo <= 5000 and carga + proximo <= 20000):
-            escolhido, motivo = "descansar", "orcamento_de_movimento_recente"
-        else:
-            escolhido, motivo = "explorar", "passeio_no_chao_com_espaco"
     elif (ritmo.get("momento_nome") in {"atenta", "descansar"}
           and float(ritmo.get("momento_ate", 0)) > agora):
         escolhido = ritmo["momento_nome"]
@@ -91,6 +92,7 @@ def decidir_intencao_corporal(conversa: Mapping[str, Any], atividade: Mapping[st
     """Atividade PC → oportunidade, emoção causal → estilo, receipt → reação."""
     agora = time.monotonic() if agora is None else agora
     emocao, nivel, _ = projetar_rosto(conversa)
+    exploracao_continua = permitir_passeio and (ritmo_corporal or {}).get("exploracao_chao") is True
     def resultado(nome: str, motivo: str, prioridade: int, mover: bool = False, proposta_id: str = "") -> IntencaoCorporal:
         if mover and ritmo_corporal and ritmo_corporal.get("origem") == "ritmo_corporal_observado":
             if nome == "explorar" and ritmo_corporal.get("exploracao_chao") is True:
@@ -106,7 +108,10 @@ def decidir_intencao_corporal(conversa: Mapping[str, Any], atividade: Mapping[st
     except (ValueError, TypeError, OverflowError):
         return resultado("atenta", "contexto_pc_invalido", 100)
     ocupada = projetar_execucao_operacional(atividade)
-    if ocupada or (interacao_prioritaria and not visual["speaking"]) or visual["activity"] in {"thinking", "executing", "listening", "preparando", "processando"}:
+    if exploracao_continua and (visual["speaking"] or conversa.get("is_speaking") is True):
+        return resultado("interagir","acompanhar_conversa_em_quietude",96)
+    if (ocupada or (interacao_prioritaria and not visual["speaking"])
+            or visual["activity"] in {"thinking", "executing", "listening", "preparando", "processando"}):
         return resultado("atenta", "atividade_pc_em_andamento", 100)
     sensorial = vivencia_sensorial or {}
     sensorial_vigente = (sensorial.get("origem")=="experiencia_sensorial_observada"
@@ -115,7 +120,9 @@ def decidir_intencao_corporal(conversa: Mapping[str, Any], atividade: Mapping[st
         from mente_laylay.especialistas.percepcao_distancia import FASES_REFLEXO
         fase = sensorial.get("fase_atual")
         if fase in FASES_REFLEXO:
-            return resultado("atenta","reflexo_local_em_andamento",99)
+            return resultado("observar" if (ritmo_corporal or {}).get("exploracao_chao") else "atenta","reflexo_local_em_andamento",99)
+        if fase == "FRUSTRADA":
+            return resultado("descansar","descanso_por_busca_esgotada",98)
         if fase == "ESPERA_BUSCA":
             return resultado("descansar","busca_local_em_espera",98)
         if fase in {"BLOQUEADA","CANCELADA","FALHA_PWM"} or sensorial.get("risco_atual") != "NENHUM":
@@ -133,6 +140,23 @@ def decidir_intencao_corporal(conversa: Mapping[str, Any], atividade: Mapping[st
             or any(type(ritmo_corporal.get(k, 0)) not in {int, float}
                    or not math.isfinite(ritmo_corporal.get(k, 0)) or ritmo_corporal.get(k, 0) < 0 for k in tempos)):
             return resultado("atenta", "ritmo_corporal_sem_fonte_ou_invalido", 35)
+    if exploracao_continua:
+        # No chao, reacoes sociais/afetivas usam o rosto e a voz; nao iniciam
+        # giros ou recuos nao avaliados. A tracao so pertence a explorar.
+        if recuperacao_manuseio:
+            return resultado("recompor","estabilidade_recuperada_apos_manuseio",92)
+        if nova_falha and projetar_falha_operacional(atividade, agora=agora):
+            return resultado("reagir_falha","falha_operacional_observada",85)
+        if novo_sucesso and projetar_sucesso_operacional(atividade, agora=agora):
+            return resultado("comemorar","sucesso_operacional_confirmado",80)
+        if nova_emocao and emocao and nivel>=2:
+            return resultado("expressar","mudanca_emocional_causal",70)
+        if acomodar_exploracao():
+            return resultado("descansar","acomodacao_apos_buscas",60)
+        r=dict(ritmo_corporal or {})
+        if passeio_em_repouso:
+            r["pausa_restante_s"]=max(1,r.get("pausa_restante_s",0))
+        return _decidir_ritmo(r,emocao,nivel,agora)
     if proposta_corporal:
         # O owner já conferiu ocorrência, sessão, concessão e prazo. Aqui só
         # escolhemos o momento, usando fatos do mesmo plano e emoção causal.

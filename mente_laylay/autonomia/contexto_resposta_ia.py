@@ -171,7 +171,7 @@ def negociar_autoria_com_fontes(
             mensagens.insert(indice, {'role': 'system', 'content': bloco_local})
             pacote = replace(pacote, mensagens=tuple(mensagens))
         referencias = tuple(dict.fromkeys((*referencias, *(d.identidade for d in local.documentos))))
-    pacote = exigir_suporte_no_pacote_autoral(pacote, referencias_disponiveis=referencias)
+    pacote = exigir_suporte_no_pacote_autoral(pacote, referencias_disponiveis=referencias, plano_autoria=plano_autoria)
     if plano_autoria:
         from mente_laylay.cognicao.suporte_autoria import vincular_atos_no_pacote_autoral
         pacote = vincular_atos_no_pacote_autoral(pacote, plano=plano_autoria)

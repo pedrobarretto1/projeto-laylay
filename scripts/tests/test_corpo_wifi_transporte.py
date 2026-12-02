@@ -91,7 +91,7 @@ def test_configuracao_wifi_corrompida_falha_antes_do_usb(tmp_path, monkeypatch):
 def test_selecao_serial_ou_off_explicita_preserva_prioridade(tmp_path, monkeypatch, porta):
     configurar(tmp_path, monkeypatch)
     monkeypatch.setenv("LAYLAY_ROSTO_PORTA", porta)
-    runtime = criar_rosto_oled_runtime(estado_getter=lambda: {}, abrir_serial=proibido)
+    runtime = criar_rosto_oled_runtime(estado_getter=lambda: {}, abrir_serial=proibido, listar_portas=lambda: (), identidade_usb_getter=lambda: {})
     assert runtime.diagnostico().get("transporte") == "serial"
     assert runtime.diagnostico()["configurado"] is (porta != "OFF")
 
@@ -266,7 +266,7 @@ def test_auth_rejeitada_nao_envia_hello_face_ou_motor_e_nao_vaza_token(tmp_path,
 def test_token_de_outro_pareamento_nao_autoriza_sessao_tcp(tmp_path, monkeypatch, servidor):
     esp = servidor()
     configurar(tmp_path, monkeypatch, porta=esp.porta, token="c3" * 32)
-    runtime = criar_rosto_oled_runtime(estado_getter=lambda: {}, abrir_serial=proibido)
+    runtime = criar_rosto_oled_runtime(estado_getter=lambda: {}, abrir_serial=proibido, listar_portas=lambda: (), identidade_usb_getter=lambda: {})
     assert not runtime.sincronizar()
     assert esp.autenticacoes == 1 and not esp.enviados
     assert "c3" * 32 not in str(runtime.diagnostico())
@@ -429,7 +429,7 @@ def test_escrita_tcp_tem_prazo_e_falha_nao_vira_receipt():
 def test_reconexao_relendo_configuracao_atual_sem_replay_de_movimento(tmp_path, monkeypatch, servidor):
     primeiro, segundo = servidor(), servidor()
     caminho = configurar(tmp_path, monkeypatch, porta=primeiro.porta)
-    runtime = criar_rosto_oled_runtime(estado_getter=lambda: {}, abrir_serial=proibido)
+    runtime = criar_rosto_oled_runtime(estado_getter=lambda: {}, abrir_serial=proibido, listar_portas=lambda: (), identidade_usb_getter=lambda: {})
     assert runtime.mover_corpo(255, 0, 50)["ok"]
     runtime.encerrar()
     dados = json.loads(caminho.read_text())
@@ -463,6 +463,14 @@ from mente_laylay.integracao.configuracao_aplicacao import ConfiguracaoAplicacao
 ConfiguracaoAplicacaoRuntime.companhia_bancada_ao_iniciar = lambda self: False
 ConfiguracaoAplicacaoRuntime.perfil_corporal = lambda self: 'bancada'
 ConfiguracaoAplicacaoRuntime.identidade_corpo_usb = lambda self: {}
+from mente_laylay.especialistas import rosto_oled_runtime as rosto
+factory_original = rosto.criar_rosto_oled_runtime
+def factory_isolada(**kwargs):
+    kwargs["listar_portas"] = lambda: ()
+    kwargs["identidade_usb_getter"] = lambda: {}
+    kwargs["abrir_serial"] = lambda *a, **k: (_ for _ in ()).throw(AssertionError("USB real proibido no teste TCP"))
+    return factory_original(**kwargs)
+rosto.criar_rosto_oled_runtime = factory_isolada
 root = importlib.import_module('laylay')
 runtime = root._rosto_oled_runtime
 assert root._corpo_motor_runtime.transporte is runtime

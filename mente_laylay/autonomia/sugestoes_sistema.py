@@ -38,9 +38,11 @@ def chave_preferencia_sugestao(comando: str, payload: Dict[str, Any] | None = No
         return origem
     comando_norm = str(comando or "").strip().upper() or "SUGESTAO"
     if comando_norm == "EXECUTE_INTENT":
-        interna = dados.get("intent") if isinstance(dados.get("intent"), dict) else {}
+        interna_bruto = dados.get("intent")
+        interna = interna_bruto if isinstance(interna_bruto, dict) else {}
         intent = str(interna.get("intent") or "").strip().upper()
-        params = interna.get("params") if isinstance(interna.get("params"), dict) else {}
+        params_bruto = interna.get("params")
+        params = params_bruto if isinstance(params_bruto, dict) else {}
         acao = str(params.get("acao") or params.get("modo") or "").strip().lower()
         alvo = str(params.get("alvo") or params.get("nome_app") or params.get("query") or "").strip().lower()
         return ":".join(parte for parte in (comando_norm, intent, acao, alvo) if parte)
@@ -64,7 +66,8 @@ def parece_contraproposta(texto: str) -> bool:
 
 def descrever_intencao_alternativa(intencao: Dict[str, Any]) -> str:
     intent = str(intencao.get("intent") or "").strip().upper()
-    params = intencao.get("params") if isinstance(intencao.get("params"), dict) else {}
+    params_bruto = intencao.get("params")
+    params = params_bruto if isinstance(params_bruto, dict) else {}
     acao = str(params.get("acao") or params.get("modo") or "").strip().lower()
     alvo = str(params.get("alvo") or params.get("nome_app") or params.get("query") or "").strip()
     if intent == "IOT_CONTROL" and acao == "ajustar_brilho":
@@ -85,7 +88,8 @@ def descrever_intencao_alternativa(intencao: Dict[str, Any]) -> str:
 
 def verbalizar_pergunta_alternativa(intencao: Dict[str, Any]) -> str:
     intent = str(intencao.get("intent") or "").strip().upper()
-    params = intencao.get("params") if isinstance(intencao.get("params"), dict) else {}
+    params_bruto = intencao.get("params")
+    params = params_bruto if isinstance(params_bruto, dict) else {}
     acao = str(params.get("acao") or params.get("modo") or "").strip().lower()
     alvo = str(params.get("alvo") or params.get("nome_app") or params.get("query") or "").strip()
     if intent == "IOT_CONTROL" and acao == "ajustar_brilho":
@@ -451,7 +455,8 @@ def registrar_sugestao_indireta(ctx: Dict[str, Any], resultado: Dict[str, Any] |
     """Guarda uma sugestão genérica para confirmação posterior."""
     if not isinstance(resultado, dict):
         return False
-    params = resultado.get("params") if isinstance(resultado.get("params"), dict) else {}
+    params_bruto = resultado.get("params")
+    params = params_bruto if isinstance(params_bruto, dict) else {}
     acao_sugerida = params.get("acao_sugerida")
     if not isinstance(acao_sugerida, dict):
         return False
@@ -462,7 +467,7 @@ def registrar_sugestao_indireta(ctx: Dict[str, Any], resultado: Dict[str, Any] |
         confianca = float(params.get("confianca") or 0.0)
     except (TypeError, ValueError):
         confianca = 0.0
-    registrar_oportunidade = _get(ctx, "registrar_oportunidade")
+    registrar_oportunidade: Callable[..., dict[str, Any]] | None = _get(ctx, "registrar_oportunidade")
     if (
         bool(params.get("execucao_autonoma_elegivel"))
         and confianca >= 0.90
@@ -526,9 +531,13 @@ def processar_confirmacao_sugestao(ctx: Dict[str, Any], texto: str) -> bool:
     payload = payload if isinstance(payload, dict) else {}
     registrar_feedback = _get(ctx, "registrar_feedback_proatividade")
 
-    if estado != "PENDING_CONFIRM" or not comando:
+    if estado != "PENDING_CONFIRM" or not isinstance(comando, str) or not comando:
         return False
-    if time.time() - float(ts or 0.0) >= SUGESTAO_SEM_RESPOSTA_TIMEOUT_S:
+    try:
+        instante_sugestao = float(str(ts or 0.0))
+    except (ValueError, TypeError):
+        return False
+    if time.time() - instante_sugestao >= SUGESTAO_SEM_RESPOSTA_TIMEOUT_S:
         if callable(registrar_feedback):
             try:
                 registrar_feedback(
@@ -875,7 +884,8 @@ class SugestoesSistemaRuntime:
         ctx = self._ctx()
         bruto = str(texto or "").strip()
         normalizar = _get(ctx, "normalizar_texto")
-        t = normalizar(bruto) if callable(normalizar) else bruto.lower()
+        normalizado = normalizar(bruto) if callable(normalizar) else bruto.lower()
+        t = normalizado if isinstance(normalizado, str) else bruto.lower()
         if not t or "?" in bruto or len(t) > 180:
             return None
         tem_comando = _get(ctx, "texto_tem_comando_explicito")
@@ -917,13 +927,17 @@ class SugestoesSistemaRuntime:
             if not resposta or resposta.upper() == "NONE":
                 return None
             json_texto = extrair(resposta) if callable(extrair) else resposta
+            if not isinstance(json_texto, (str, bytes, bytearray)):
+                return None
             dados = json.loads(json_texto)
         except Exception:
             return None
-        if str(dados.get("intent") or "").upper() != "SUGGEST_ACTION":
+        if not isinstance(dados, dict) or str(dados.get("intent") or "").upper() != "SUGGEST_ACTION":
             return None
-        params = dados.get("params") if isinstance(dados.get("params"), dict) else {}
-        acao = params.get("acao_sugerida") if isinstance(params.get("acao_sugerida"), dict) else {}
+        params_bruto = dados.get("params")
+        params = params_bruto if isinstance(params_bruto, dict) else {}
+        acao_bruto = params.get("acao_sugerida")
+        acao = acao_bruto if isinstance(acao_bruto, dict) else {}
         permitido = {
             "IOT_CONTROL", "IOT_STATUS", "IOT_LIST", "APP_OPEN", "OPEN_URL",
             "MUSIC_SEARCH", "PLAYLIST_PLAY", "WEATHER", "EMAIL_READ", "VOLUME",

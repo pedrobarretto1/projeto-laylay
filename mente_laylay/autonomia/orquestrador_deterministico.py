@@ -7,7 +7,7 @@ Este modulo nao guarda estado proprio. Ele recebe callbacks e estado do
 from __future__ import annotations
 
 import re
-from typing import Any, Callable, Dict, Mapping
+from typing import Any, Callable, Dict, Mapping, TypeGuard
 
 from mente_laylay.integracao.registro_iot import PortaIoT
 from mente_laylay.cognicao.gramatica_operacional import tipo_recurso_pedido_direto, candidato_respeita_tipo_recurso
@@ -120,7 +120,7 @@ def detectar_intencao_deterministica_mente(texto: str, ctx: Mapping[str, Any]) -
     # faria``; uma ação física jamais deve ser autorizada a partir desse texto
     # já reescrito.
     tipo_pedido = tipo_recurso_pedido_direto(texto)
-    def compativel(candidato):
+    def compativel(candidato: object) -> TypeGuard[Dict[str, Any]]:
         return bool(isinstance(candidato, dict) and candidato.get("intent")
                     and candidato_respeita_tipo_recurso(candidato, tipo_pedido))
     consulta_recurso = _call(ctx, "resolver_consulta_recurso_local", texto)
@@ -171,10 +171,10 @@ def detectar_intencao_deterministica_mente(texto: str, ctx: Mapping[str, Any]) -
         if nome_referente and tipo_referente in {'album', 'artista', 'cantor', 'cantora', 'banda', 'musica', 'playlist'}:
             if tipo_referente == 'playlist':
                 return {'intent': 'PLAYLIST_PLAY', 'params': {'nome_playlist': nome_referente}}
-            params = {'query': nome_referente, 'referencia_contextual': True}
+            params_reproducao = {'query': nome_referente, 'referencia_contextual': True}
             if tipo_referente == 'album':
-                params['formato'] = 'album'
-            return {'intent': 'MUSIC_SEARCH', 'params': params}
+                params_reproducao['formato'] = 'album'
+            return {'intent': 'MUSIC_SEARCH', 'params': params_reproducao}
     candidato_email = _call(ctx, "detectar_email", texto)
     if compativel(candidato_email):
         return candidato_email
@@ -232,7 +232,7 @@ def detectar_intencao_deterministica_mente(texto: str, ctx: Mapping[str, Any]) -
     # O detector IoT conhece aliases, capacidades e parâmetros reais. Ele deve
     # poder apresentar um candidato antes do filtro genérico de conversa curta;
     # a guarda semântica impede que hipótese, negação ou comentário virem ação.
-    normalizar = _get(ctx, "normalizar_texto")
+    normalizar: Callable[[str], str] | None = _get(ctx, "normalizar_texto")
     texto_normalizado_previo = (
         normalizar(texto) if callable(normalizar) else str(texto or "").casefold().strip()
     )
@@ -343,7 +343,7 @@ def detectar_intencao_deterministica_mente(texto: str, ctx: Mapping[str, Any]) -
     consulta_clima = detectar_clima(
         texto_normalizado_previo,
         params_cb=lambda **kwargs: kwargs,
-        estado_mental=mente_previa,
+        estado_mental=dict(mente_previa) if isinstance(mente_previa, Mapping) else None,
     )
     if compativel(consulta_clima) and modalidade_iot != "deliberativo":
         return consulta_clima

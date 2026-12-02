@@ -14,6 +14,7 @@ import math
 import os
 from pathlib import Path
 import re
+import sys
 from typing import Any, TYPE_CHECKING
 from urllib.parse import quote
 import uuid
@@ -23,7 +24,7 @@ from PySide6.QtGui import QImage, QColor, QCursor, QPainterPath, QRegion, QIcon,
 from PySide6.QtWebChannel import QWebChannel
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings, QWebEngineUrlRequestInterceptor, QWebEngineUrlRequestInfo, QWebEngineUrlScheme, QWebEngineUrlSchemeHandler, QWebEngineUrlRequestJob
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import QDialog, QFileDialog, QMainWindow, QSystemTrayIcon, QMenu, QApplication, QScrollArea, QWidget, QLabel, QPushButton
+from PySide6.QtWidgets import QDialog, QFileDialog, QMainWindow, QSystemTrayIcon, QMenu, QApplication, QScrollArea, QWidget, QLabel, QPushButton, QLineEdit, QVBoxLayout
 
 from cliente.terminal_2.apresentacao_desktop import (
     TAMANHO_ILHA_COMPACTA,
@@ -36,6 +37,7 @@ from mente_laylay.integracao.desktop_bridge import (
     ErroProtocoloDesktop, TIPOS_BACKEND, validar_mensagem_cliente,
 )
 from mente_laylay.integracao.acoes_terminal import IDS_ACOES_RAPIDAS
+from mente_laylay.integracao.chat_mobile import carregar_codigo_pareamento_mobile
 
 if TYPE_CHECKING:
     from cliente.terminal_laylay_2 import JanelaLaylay, PonteWorker
@@ -129,7 +131,7 @@ def _preferencia_inicio(valor: Any) -> dict:
 if not QWebEngineUrlScheme.schemeByName(_ESQUEMA_CAPA).name():
     esquema = QWebEngineUrlScheme(_ESQUEMA_CAPA)
     esquema.setSyntax(QWebEngineUrlScheme.Syntax.Host)
-    esquema.setFlags(QWebEngineUrlScheme.SecureScheme | QWebEngineUrlScheme.LocalScheme | QWebEngineUrlScheme.LocalAccessAllowed)
+    esquema.setFlags(QWebEngineUrlScheme.Flag.SecureScheme | QWebEngineUrlScheme.Flag.LocalScheme | QWebEngineUrlScheme.Flag.LocalAccessAllowed)
     QWebEngineUrlScheme.registerScheme(esquema)
 
 
@@ -151,24 +153,24 @@ class CapasLocaisV1(QWebEngineUrlSchemeHandler):
             imagem = QImage(str(caminho))
             if imagem.isNull() or imagem.width() * imagem.height() > 16_000_000:
                 return b""
-            imagem = imagem.scaled(640, 640, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            imagem = imagem.scaled(640, 640, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             dados = QByteArray()
             buffer = QBuffer(dados)
-            buffer.open(QIODevice.WriteOnly)
+            buffer.open(QIODevice.OpenModeFlag.WriteOnly)
             imagem.save(buffer, "PNG")
             buffer.close()
-            return bytes(dados)
+            return dados.data()
         except (OSError, ValueError):
             return b""
 
     def requestStarted(self, pedido: QWebEngineUrlRequestJob) -> None:  # noqa: N802
         dados = self.png(pedido.requestUrl())
-        if not dados or bytes(pedido.requestMethod()) != b"GET":
-            pedido.fail(QWebEngineUrlRequestJob.RequestDenied)
+        if not dados or pedido.requestMethod().data() != b"GET":
+            pedido.fail(QWebEngineUrlRequestJob.Error.RequestDenied)
             return
         buffer = QBuffer(pedido)
         buffer.setData(dados)
-        buffer.open(QIODevice.ReadOnly)
+        buffer.open(QIODevice.OpenModeFlag.ReadOnly)
         pedido.reply(b"image/png", buffer)
 
 
@@ -206,7 +208,7 @@ class PoliticaRecursosV1(QWebEngineUrlRequestInterceptor):
             return _arquivo_bundle(url, self.diretorio)
         if url.scheme() == "qrc":
             return url.path() == "/qtwebchannel/qwebchannel.js"
-        if recurso == QWebEngineUrlRequestInfo.ResourceTypeImage:
+        if recurso == QWebEngineUrlRequestInfo.ResourceType.ResourceTypeImage:
             if _TOKEN_CAPA.fullmatch(url.toString()):
                 return True
             if url.scheme() == "https" and url.host() == "i.ytimg.com" and not url.userInfo():
@@ -224,7 +226,7 @@ class PaginaLocalV1(QWebEnginePage):
         super().__init__(perfil, parent)
         self.diretorio = diretorio
         self.featurePermissionRequested.connect(
-            lambda origem, recurso: self.setFeaturePermission(origem, recurso, QWebEnginePage.PermissionDeniedByUser)
+            lambda origem, recurso: self.setFeaturePermission(origem, recurso, QWebEnginePage.PermissionPolicy.PermissionDeniedByUser)
         )
 
     def acceptNavigationRequest(self, url: QUrl, tipo, principal: bool) -> bool:  # noqa: N802
@@ -460,9 +462,13 @@ class PonteInterfaceWebV1(QObject):
                 "reiniciar": set(), "conversa": {"operation", "conversation_id", "title", "pinned"},
                 "dev_consulta": {"command"}, "dev_controle": {"command"},
                 "pagina": {"name"}, "preferencia": {"name", "value"}, "streaming": {"operation"},
+                "mobile_pareamento": set(),
             }
             if tipo not in permitidos or set(dados) - permitidos[tipo]:
                 raise ValueError("Pedido ou campos não reconhecidos pela interface.")
+            if tipo == "mobile_pareamento":
+                self._abrir_pareamento_mobile()
+                return ""
             if tipo in {"pagina", "preferencia", "streaming"}:
                 return self._local(tipo, dados)
             if not self.controlador._conectado:
@@ -487,6 +493,31 @@ class PonteInterfaceWebV1(QObject):
         except (ValueError, TypeError, KeyError, ErroProtocoloDesktop):
             # Nunca incluir dados_json em erro: pode conter uma API key.
             return self._erro(tipo, "O pedido não foi enviado. Verifique os campos e a conexão com a Laylay.")
+
+    def _abrir_pareamento_mobile(self) -> None:
+        raiz = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2]
+        codigo = carregar_codigo_pareamento_mobile(raiz / "memoria")
+        janela = QDialog(self.janela)
+        janela.setWindowTitle("Conectar LayLay Mobile")
+        janela.setMinimumWidth(430)
+        layout = QVBoxLayout(janela)
+        instrucao = QLabel(
+            "No LayLay Mobile, abra Ajustes e informe esta chave em Chave móvel."
+            if codigo else "A chave móvel desta instalação não está disponível para este usuário do Windows.",
+            janela,
+        )
+        instrucao.setWordWrap(True)
+        layout.addWidget(instrucao)
+        if codigo:
+            campo = QLineEdit(codigo, janela)
+            campo.setReadOnly(True)
+            campo.setAccessibleName("Chave móvel")
+            campo.selectAll()
+            layout.addWidget(campo)
+        botao = QPushButton("Fechar", janela)
+        botao.clicked.connect(janela.accept)
+        layout.addWidget(botao)
+        janela.exec()
 
     def _operacional(self, tipo: str, dados: dict) -> str:
         controlador = self.controlador
@@ -607,7 +638,7 @@ class JanelaInterfaceWebV1(QMainWindow):
         self._fechada = False
         self.modo_apresentacao = "full"
         self._geometria_completa = QRect(100, 100, 1440, 900)
-        self._estado_completo = Qt.WindowNoState
+        self._estado_completo = Qt.WindowState.WindowNoState
         self._flags_completa = self.windowFlags()
         self.estado_desktop = 'compact'
         self._desktop_recolhida = False
@@ -647,7 +678,7 @@ class JanelaInterfaceWebV1(QMainWindow):
         self._prazo_entrada.timeout.connect(self._entrada_indisponivel)
         self._animacao_entrada = QPropertyAnimation(self, b'windowOpacity', self)
         self._animacao_entrada.setDuration(235)
-        self._animacao_entrada.setEasingCurve(QEasingCurve.OutCubic)
+        self._animacao_entrada.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._foco_desktop_observado = False
         self._recolher_foco_timer = QTimer(self)
         self._recolher_foco_timer.setSingleShot(True)
@@ -656,7 +687,7 @@ class JanelaInterfaceWebV1(QMainWindow):
         self._inatividade_desktop_timer = QTimer(self)
         self._inatividade_desktop_timer.setSingleShot(True)
         self._inatividade_desktop_timer.setInterval(20_000)
-        self._inatividade_desktop_timer.setTimerType(Qt.PreciseTimer)
+        self._inatividade_desktop_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._inatividade_desktop_timer.timeout.connect(self._recolher_por_inatividade)
         self._recolher_desktop_timer = QTimer(self)
         self._recolher_desktop_timer.setSingleShot(True)
@@ -676,18 +707,18 @@ class JanelaInterfaceWebV1(QMainWindow):
         # vazarem durante frames atrasados do WebEngine acelerado por GPU.
         self._fundo_desktop_opaco = False
         self._cor_fundo_desktop = QColor('#0b0c10')
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setWindowTitle("Laylay — Interface 1.0")
         self.setMinimumSize(375, 620)
         self.resize(1440, 900)
         self.web = QWebEngineView(self)
-        self.web.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.web.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.web.setStyleSheet('background:transparent')
-        self.web.setContextMenuPolicy(Qt.NoContextMenu)
+        self.web.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self.setCentralWidget(self.web)
         self.perfil = QWebEngineProfile(self)
-        self.perfil.setPersistentCookiesPolicy(QWebEngineProfile.NoPersistentCookies)
-        self.perfil.setHttpCacheType(QWebEngineProfile.MemoryHttpCache)
+        self.perfil.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.NoPersistentCookies)
+        self.perfil.setHttpCacheType(QWebEngineProfile.HttpCacheType.MemoryHttpCache)
         self.capas_locais = CapasLocaisV1(self.perfil)
         self.perfil.installUrlSchemeHandler(_ESQUEMA_CAPA, self.capas_locais)
         self.politica_recursos = PoliticaRecursosV1(self.diretorio_web, self.perfil)
@@ -695,18 +726,18 @@ class JanelaInterfaceWebV1(QMainWindow):
         self.perfil.downloadRequested.connect(lambda download: download.cancel())
         self.pagina_web = PaginaLocalV1(self.perfil, self.diretorio_web, self.web)
         self.web.setPage(self.pagina_web)
-        self.pagina_web.setBackgroundColor(QColor(Qt.transparent))
+        self.pagina_web.setBackgroundColor(QColor(Qt.GlobalColor.transparent))
         self.canal = QWebChannel(self.pagina_web)
         self.ponte_web = PonteInterfaceWebV1(self, self.controlador)
         self.canal.registerObject("laylay", self.ponte_web)
         self.pagina_web.setWebChannel(self.canal)
         configuracoes = self.pagina_web.settings()
-        for atributo in (QWebEngineSettings.JavascriptCanOpenWindows, QWebEngineSettings.JavascriptCanAccessClipboard, QWebEngineSettings.LocalStorageEnabled, QWebEngineSettings.PluginsEnabled, QWebEngineSettings.FullScreenSupportEnabled):
+        for atributo in (QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, QWebEngineSettings.WebAttribute.LocalStorageEnabled, QWebEngineSettings.WebAttribute.PluginsEnabled, QWebEngineSettings.WebAttribute.FullScreenSupportEnabled):
             configuracoes.setAttribute(atributo, False)
-        configuracoes.setAttribute(QWebEngineSettings.LocalContentCanAccessFileUrls, True)
+        configuracoes.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
         # O interceptor permite exclusivamente miniaturas; scripts, frames,
         # fetch/XHR e demais origens remotas continuam bloqueados.
-        configuracoes.setAttribute(QWebEngineSettings.LocalContentCanAccessRemoteUrls, True)
+        configuracoes.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
         self.web.loadStarted.connect(self._carregando)
         self.web.loadFinished.connect(lambda ok: self._entrada_indisponivel() if not ok and self._entrada_pendente else None)
         QApplication.instance().installEventFilter(self)
@@ -795,7 +826,7 @@ class JanelaInterfaceWebV1(QMainWindow):
         return self._movimento_reduzido_sistema or self.preferencias_publicas()['reduced']
 
     def _concluir_animacao_desktop(self) -> None:
-        if self._animacao_desktop.state() == QPropertyAnimation.Running:
+        if self._animacao_desktop.state() == QPropertyAnimation.State.Running:
             self._animacao_desktop.stop()
             self.setGeometry(self._desktop_destino)
             self._geometria_desktop_concluida()
@@ -805,7 +836,7 @@ class JanelaInterfaceWebV1(QMainWindow):
         if not self._movimento_reduzido():
             return
         self._concluir_animacao_desktop()
-        if self._animacao_entrada.state() == QPropertyAnimation.Running:
+        if self._animacao_entrada.state() == QPropertyAnimation.State.Running:
             self._animacao_entrada.stop()
             self.setWindowOpacity(1)
 
@@ -838,13 +869,13 @@ class JanelaInterfaceWebV1(QMainWindow):
         imagem = QImage(caminho)
         if imagem.isNull():
             return
-        imagem = imagem.scaled(192, 192, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        imagem = imagem.scaled(192, 192, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         dados = QByteArray()
         buffer = QBuffer(dados)
-        buffer.open(QIODevice.WriteOnly)
+        buffer.open(QIODevice.OpenModeFlag.WriteOnly)
         imagem.save(buffer, "PNG")
         buffer.close()
-        self.ponte_web.publicar({"type": "avatar_ui", "data_url": "data:image/png;base64," + bytes(dados.toBase64()).decode("ascii")})
+        self.ponte_web.publicar({"type": "avatar_ui", "data_url": "data:image/png;base64," + dados.toBase64().data().decode("ascii")})
 
     def _pagina_apresentada_desktop(self) -> str | None:
         return self.desktop_pagina
@@ -884,7 +915,7 @@ class JanelaInterfaceWebV1(QMainWindow):
             return
         self._fundo_desktop_opaco = opaco
         self.pagina_web.setBackgroundColor(
-            QColor(self._cor_fundo_desktop) if opaco else QColor(Qt.transparent))
+            QColor(self._cor_fundo_desktop) if opaco else QColor(Qt.GlobalColor.transparent))
         self.update()
 
     def paintEvent(self, evento) -> None:  # noqa: N802
@@ -923,17 +954,17 @@ class JanelaInterfaceWebV1(QMainWindow):
         # Restaurar o canvas transparente ao voltar para a ilha compacta,
         # tela cheia ou outras apresentações.
         self._definir_fundo_desktop(False)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, modo == 'desktop')
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, modo == 'desktop')
         if self.modo_apresentacao == 'desktop':
             permitir_ativacao_desktop(int(self.winId()), True)
             restaurar_material_windows(int(self.winId()))
             self._material_desktop = 'fallback'
         self.modo_apresentacao = modo
-        flags = self._flags_completa if modo == "full" else self._flags_completa | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+        flags = self._flags_completa if modo == "full" else self._flags_completa | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
         if modo == 'desktop':
-            flags = Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+            flags = Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
         self.setWindowFlags(flags)
-        self.setWindowState(Qt.WindowNoState)
+        self.setWindowState(Qt.WindowState.WindowNoState)
         tela = self._resolver_tela_desktop()
         disponivel = tela.availableGeometry() if tela is not None else QRect(0, 0, 800, 600)
         if modo == "full":
@@ -959,7 +990,7 @@ class JanelaInterfaceWebV1(QMainWindow):
         y = min(max(desejada.y(), disponivel.top()), disponivel.bottom() - altura + 1)
         self.setGeometry(QRect(x, y, largura, altura))
         if visivel:
-            self.showMaximized() if modo == "full" and self._estado_completo & Qt.WindowMaximized else self.show()
+            self.showMaximized() if modo == "full" and self._estado_completo & Qt.WindowState.WindowMaximized else self.show()
         if modo == 'desktop':
             permitir_ativacao_desktop(int(self.winId()), False)
             self._material_desktop = aplicar_material_windows(int(self.winId()))
@@ -977,11 +1008,11 @@ class JanelaInterfaceWebV1(QMainWindow):
         if self._tray is not None or not QSystemTrayIcon.isSystemTrayAvailable():
             return
         desenho = QPixmap(32, 32)
-        desenho.fill(Qt.transparent)
+        desenho.fill(Qt.GlobalColor.transparent)
         pintor = QPainter(desenho)
-        pintor.setRenderHint(QPainter.Antialiasing)
+        pintor.setRenderHint(QPainter.RenderHint.Antialiasing)
         pintor.setBrush(QColor('#c8a5f8'))
-        pintor.setPen(Qt.NoPen)
+        pintor.setPen(Qt.PenStyle.NoPen)
         pintor.drawRoundedRect(4, 5, 24, 23, 9, 9)
         pintor.setBrush(QColor('#34234f'))
         pintor.drawEllipse(10, 14, 3, 5)
@@ -995,7 +1026,7 @@ class JanelaInterfaceWebV1(QMainWindow):
             acao.triggered.connect(callback)
             menu.addAction(acao)
         self._tray.setContextMenu(menu)
-        self._tray.activated.connect(lambda motivo: self._mostrar_desktop() if motivo == QSystemTrayIcon.Trigger else None)
+        self._tray.activated.connect(lambda motivo: self._mostrar_desktop() if motivo == QSystemTrayIcon.ActivationReason.Trigger else None)
         self._tray.show()
 
     def _observar_tela_desktop(self, tela) -> None:
@@ -1176,11 +1207,11 @@ class JanelaInterfaceWebV1(QMainWindow):
 
     def event(self, evento):  # noqa: N802
         # Perda real de foco, não heartbeat, cursor parado ou pintura, governa recolhimento.
-        if evento.type() == QEvent.WindowActivate and getattr(self,'modo_apresentacao',None) == 'desktop':
+        if evento.type() == QEvent.Type.WindowActivate and getattr(self,'modo_apresentacao',None) == 'desktop':
             self._foco_desktop_observado = True
             if hasattr(self,'_recolher_foco_timer'):
                 self._recolher_foco_timer.stop()
-        elif evento.type() == QEvent.WindowDeactivate and getattr(self,'_foco_desktop_observado',False):
+        elif evento.type() == QEvent.Type.WindowDeactivate and getattr(self,'_foco_desktop_observado',False):
             if (getattr(self,'modo_apresentacao',None) == 'desktop'
                     and getattr(self,'estado_desktop',None) == 'expanded'
                     and not getattr(self,'_fechada',True)):
@@ -1211,12 +1242,12 @@ class JanelaInterfaceWebV1(QMainWindow):
             dentro = isinstance(objeto, QWidget) and (objeto is self or self.isAncestorOf(objeto))
             if dentro:
                 tipo = evento.type()
-                if tipo in {QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick, QEvent.Wheel, QEvent.KeyPress, QEvent.KeyRelease, QEvent.TouchBegin, QEvent.TouchUpdate}:
+                if tipo in {QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease, QEvent.Type.MouseButtonDblClick, QEvent.Type.Wheel, QEvent.Type.KeyPress, QEvent.Type.KeyRelease, QEvent.Type.TouchBegin, QEvent.Type.TouchUpdate}:
                     self.registrar_atividade_desktop()
-                elif tipo == QEvent.InputMethod:
+                elif tipo == QEvent.Type.InputMethod:
                     self._desktop_compondo = bool(evento.preeditString())
                     self.registrar_atividade_desktop()
-                if tipo == QEvent.KeyPress and evento.key() == Qt.Key_Escape and self._streaming_ampliado:
+                if tipo == QEvent.Type.KeyPress and evento.key() == Qt.Key.Key_Escape and self._streaming_ampliado:
                     self._ampliar_streaming(False)
                     return True
         return super().eventFilter(objeto, evento)
@@ -1257,10 +1288,10 @@ class JanelaInterfaceWebV1(QMainWindow):
             self._revelacao_desktop = None
             self.setGeometry(origem_visivel)
             self._atualizar_mascara_desktop()
-        if self._desktop_destino == destino and self._animacao_desktop.state() == QPropertyAnimation.Running:
+        if self._desktop_destino == destino and self._animacao_desktop.state() == QPropertyAnimation.State.Running:
             self.ponte_web.publicar(self.apresentacao_publica())
             return
-        if destino == self.geometry() and self._animacao_desktop.state() != QPropertyAnimation.Running:
+        if destino == self.geometry() and self._animacao_desktop.state() != QPropertyAnimation.State.Running:
             self._desktop_destino = destino
             if self._transicao_cobertura is not None:
                 self._desktop_sequencia += 1
@@ -1371,10 +1402,10 @@ class JanelaInterfaceWebV1(QMainWindow):
             return
         aumentando = destino.width() > origem.width() or destino.height() > origem.height()
         if aumentando:
-            curva = QEasingCurve(QEasingCurve.BezierSpline)
+            curva = QEasingCurve(QEasingCurve.Type.BezierSpline)
             curva.addCubicBezierSegment(QPointF(.24, .15), QPointF(.5, 1), QPointF(1, 1))
         else:
-            curva = QEasingCurve(QEasingCurve.InCubic)
+            curva = QEasingCurve(QEasingCurve.Type.InCubic)
         self._animacao_desktop.setEasingCurve(curva)
         duracao = 360
         if self.estado_desktop == 'expanded':
@@ -1396,7 +1427,7 @@ class JanelaInterfaceWebV1(QMainWindow):
         cobertura = QLabel(self)
         cobertura.setObjectName('desktopTransitionCover')
         cobertura.setStyleSheet(f'background:{self._cor_fundo_desktop.name()};border:0')
-        cobertura.setAlignment(Qt.AlignTop | Qt.AlignHCenter)
+        cobertura.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
         cobertura.setPixmap(quadro)
         cobertura.setGeometry(self.rect())
         self._transicao_cobertura = cobertura
@@ -1426,7 +1457,7 @@ class JanelaInterfaceWebV1(QMainWindow):
     def confirmar_transicao_desktop(self, sequencia: int, largura: int, altura: int) -> None:
         if self._fechada or self.modo_apresentacao != 'desktop' or sequencia != self._desktop_sequencia:
             return
-        if self._animacao_desktop.state() == QPropertyAnimation.Running or (largura, altura) != (self.web.width(), self.web.height()):
+        if self._animacao_desktop.state() == QPropertyAnimation.State.Running or (largura, altura) != (self.web.width(), self.web.height()):
             return
         if self._desktop_fase not in {'committing', 'starting'}:
             return
@@ -1568,7 +1599,7 @@ class JanelaInterfaceWebV1(QMainWindow):
             self._streaming_host = QScrollArea(self.web)
             self._streaming_host.setObjectName('streamingIntegrado')
             self._streaming_host.setWidgetResizable(True)
-            self._streaming_host.setFrameShape(QScrollArea.NoFrame)
+            self._streaming_host.setFrameShape(QScrollArea.Shape.NoFrame)
             self._streaming_host.setStyleSheet('QScrollArea#streamingIntegrado,QScrollArea#streamingIntegrado>QWidget>QWidget{background:#111620;border:0}')
             self._streaming_pagina = PaginaStreaming(self._streaming_host, expandir_no_host=lambda _cheia: self._ampliar_streaming(not self._streaming_ampliado))
             self._streaming_host.setWidget(self._streaming_pagina)

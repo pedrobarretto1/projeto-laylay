@@ -108,6 +108,11 @@ def _perguntas(fala: str) -> tuple[tuple[int, int], ...]:
     return tuple(spans)
 
 
+def contar_perguntas_na_fala(fala: str) -> int:
+    """Conta atos interrogativos, respeitando citações e propostas de pergunta."""
+    return len(_perguntas(fala))
+
+
 def _troca_para_pergunta_livre(texto: str) -> bool:
     from mente_laylay.cognicao.fundamentacao_factual import _preambulo_sem_outro_pedido
 

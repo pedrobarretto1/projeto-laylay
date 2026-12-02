@@ -7,6 +7,36 @@ from typing import Any, Iterable, Mapping
 from mente_laylay.memoria_mental.memoria_confiavel import normalizar_texto
 
 
+def selecionar_fala_publicada(
+    ancora: str, mensagens: Iterable[Mapping[str, Any]],
+) -> str:
+    """Resolve por trecho do interlocutor seguido da publicação da assistente."""
+    referencia = normalizar_texto(ancora)
+    palavras = referencia.split()
+    if not palavras:
+        return ''
+    # O verbo inicial pode ter sido expresso por uma construção nominal.
+    # Nesse caso ainda exigimos todo o objeto e os qualificadores, sem
+    # admitir uma passagem que só repita a ação genérica ou seu horário.
+    complemento = (palavras[1:] if palavras[0].endswith(('ar', 'er', 'ir'))
+                   else palavras)
+    termos = {termo for termo in complemento if len(termo) >= 4}
+    anterior = {}
+    encontradas = []
+    for mensagem in mensagens:
+        atual = mensagem if isinstance(mensagem, Mapping) else {}
+        frase = anterior.get('content')
+        fala = atual.get('content')
+        if (anterior.get('role') == 'user' and isinstance(frase, str)
+                and atual.get('role') == 'assistant' and isinstance(fala, str) and fala.strip()):
+            entrada = normalizar_texto(frase)
+            if (f' {referencia} ' in f' {entrada} '
+                    or (len(termos) >= 2 and termos.issubset(entrada.split()))):
+                encontradas.append(fala.strip())
+        anterior = atual
+    return encontradas[0] if len(encontradas) == 1 else ''
+
+
 def projetar_contrato_reparo_conversacional(
     contrato: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
@@ -104,6 +134,7 @@ class RespostasAnterioresTurno:
     turno_id: str
     texto_usuario: str
     falas: tuple[str, ...]
+    citacao_solicitada: str | None = None
     autoriza_execucao: bool = field(default=False, init=False)
     comprova_fato: bool = field(default=False, init=False)
 
@@ -153,8 +184,8 @@ class RespostasAnterioresTurno:
 
     def contexto_sem_reuso(
         self, mensagens: list[dict[str, str]], fala: str, *, colagem_com_interlocutor: bool = False,
-    ) -> list[dict[str, str]]:
-        """Preserva a cena recente, sem reapresentar a resposta integral recusada."""
+    ) -> tuple[list[dict[str, str]], set[str]]:
+        """Preserva a cena sem reapresentar como pendente a troca recusada."""
         candidata = normalizar_texto(fala)
         fontes = [normalizar_texto(m['content']) for m in mensagens
                   if m.get('role') == 'assistant' and isinstance(m.get('content'), str)]
@@ -164,7 +195,8 @@ class RespostasAnterioresTurno:
         if colagem_com_interlocutor:
             reutilizadas.update(self.fontes_da_colagem_com_interlocutor(fala))
         resultado = []
-        for mensagem in mensagens:
+        pedidos_respondidos: set[str] = set()
+        for indice, mensagem in enumerate(mensagens):
             role = mensagem.get('role')
             conteudo = mensagem.get('content')
             if role not in {'user', 'assistant'} or not isinstance(conteudo, str):
@@ -173,6 +205,10 @@ class RespostasAnterioresTurno:
                 anterior = normalizar_texto(conteudo)
                 if (f' {candidata} ' in f' {anterior} '
                         or anterior in reutilizadas):
+                    if (indice and resultado and mensagens[indice - 1].get('role') == 'user'
+                        and resultado[-1]['role'] == 'user'
+                        and resultado[-1]['content'] != self.texto_usuario):
+                        pedidos_respondidos.add(resultado.pop()['content'])
                     continue
             resultado.append({'role': role, 'content': conteudo})
-        return resultado[-8:]
+        return resultado[-8:], pedidos_respondidos

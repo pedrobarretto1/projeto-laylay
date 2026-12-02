@@ -268,7 +268,7 @@ def reconciliar_literalidade_filename(
     alterados: list[str] = []
     for campo in _CAMPOS_LITERALIDADE_FILENAME[intent_op]:
         valor_op = str(params_op.get(campo) or "").strip()
-        valor_raw = desembrulhar_filename_literal(params_raw.get(campo))
+        valor_raw = desembrulhar_filename_literal(str(params_raw.get(campo) or ""))
         if not valor_op or not valor_raw or valor_op == valor_raw:
             continue
         if not _extensao_filename_literal_suportada(valor_raw, texto_original):
@@ -981,7 +981,7 @@ def detectar_intencao_arquivos(
             referencia_bruta
         )
         if valor_e_referencia_contextual(referencia_limpa):
-            params_abertura = {
+            params_abertura: dict[str, Any] = {
                 "caminho": arquivo_recente_caminho,
                 "alvo": arquivo_recente_nome or os.path.basename(arquivo_recente_caminho),
             }
@@ -1332,7 +1332,8 @@ def detectar_intencao_arquivos(
     )
     if m_pasta_contextual:
         ultima_intencao = str(estado.get("ultima_acao_intent") or estado.get("ultima_intencao") or "").strip().upper()
-        ultimo_params = estado.get("ultima_acao_params") if isinstance(estado.get("ultima_acao_params"), dict) else {}
+        ultimos_dados = estado.get("ultima_acao_params")
+        ultimo_params = ultimos_dados if isinstance(ultimos_dados, dict) else {}
         pasta_pai = str(ultimo_params.get("nome") or ultimo_params.get("pasta") or ultimo_params.get("alvo") or "").strip()
         nome_contextual = str(m_pasta_contextual.group("nome") or "").strip(" .,!?:;\"'")
         if ultima_intencao == "CREATE_FOLDER" and pasta_pai and nome_contextual:

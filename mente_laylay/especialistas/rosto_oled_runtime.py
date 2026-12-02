@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import json
 import math
 import secrets
 import threading
@@ -156,8 +157,15 @@ class RostoOledRuntime:
         self._motor_suportado = False
         self._limite_motor_ms = 500
         self._rampa_suportada = False
+        self._rota_viva_suportada = False
+        self._rota_viva_longa = False
+        self._rota_curiosa = False
+        self._rota_continua = False
         self._seq_motor = self._seq_parada = 0
         self._motor_cancelar: threading.Event | None = None
+        # O executor da marcha possui o canal durante o lease. O supervisor
+        # nao disputa o lock com lotes longos de efeitos/consultas.
+        self._rota_loop_ativo = False
         self._motor_em_pulso = self._motor_parada_solicitada = False
         self._motor_pwm_confirmado = self._motor_parada_confirmada = False
         self._erro_motor = "nao_negociado"
@@ -208,7 +216,8 @@ class RostoOledRuntime:
                 "canal_autenticado": self._serial is not None and bool(virtual or self._config_ble_path or self._config_wifi_path),
                 "modo_conexao": "bancada_virtual" if virtual else "bluetooth" if self._config_ble_path else "rede" if self._config_wifi_path is not None else "automatico" if self.autodetectar else "manual",
                 "selecao_automatica_usb_wifi": self._wifi_alternativo_path is not None,
-                "endpoint": self._config_wifi.endpoint if self._config_wifi is not None else "",
+                "endpoint": (getattr(self._serial, "endpoint", "") or self._config_wifi.endpoint
+                             if self._config_wifi is not None else ""),
                 "porta_ativa": self._porta_ativa,
                 "identidade_usb": {**self._pareamento_usb,
                     "verificada": self._serial is not None and self._identidade_usb_verificada,
@@ -259,6 +268,10 @@ class RostoOledRuntime:
                 },
                 "motor": {
                     "rampa_suportada": self._rampa_suportada,
+                    "rota_viva_suportada": self._rota_viva_suportada,
+                    "rota_viva_longa": self._rota_viva_longa,
+                    "rota_curiosa": self._rota_curiosa,
+                    "rota_continua": self._rota_continua,
                     "pwm_maximo": self._pwm_maximo_motor,
                     "pwm_minimo": self._pwm_minimo_motor,
                     "duracao_maxima_ms": self._limite_motor_ms,
@@ -373,6 +386,7 @@ class RostoOledRuntime:
             idade_total = min(4294967295, s["idade_ms"] + idade)
             expirada = idade_total > 300 and s["estado"] != "DESATIVADA"
             leituras[nome] = {**s, "idade_ms": idade_total,
+                "estado_esp": s["estado"], "idade_esp_ms": s["idade_ms"], "mm_esp": s["mm"],
                 "estado": "EXPIRADA" if expirada else s["estado"],
                 "mm": None if expirada else s["mm"]}
         return {"suportado": self._sensores_suportados, "recente": recente,
@@ -685,11 +699,26 @@ class RostoOledRuntime:
         if self._serial is None:
             self._config_wifi_path = self._wifi_alternativo_path
 
+    def _face_essencial_rota(self) -> None:
+        # FACE mantem a sessao, mas nao renova autorizacao de tracao.
+        rosto = projetar_rosto(self.estado_getter())
+        self._seq += 1
+        campos = f"{self._sessao} {self._seq} {rosto[0]} {rosto[1]} {rosto[2]}"
+        self._escrever(f"FACE 1 {campos} 3500")
+        self._esperar(f"ACK 1 {campos}", .7)
+        self._confirmado = rosto
+        self._ultimo_ack = self.monotonic()
+        self._erro = ""
+
     def sincronizar(self) -> bool:
         """Uma amostra atual e um receipt correlacionado; nenhuma fila histórica."""
         if not (self.porta or self.autodetectar or self._config_wifi_path or self._config_ble_path):
             return False
         with self._lock:
+            if self._rota_loop_ativo:
+                # O owner da rota envia FACE/sensores/IMU/SENTRY em rodizio.
+                # Nao acumular um lote de I/O atras de RKEEP.
+                return self._serial is not None and not self._erro
             try:
                 if self._serial is None:
                     if self._wifi_alternativo_path is not None:
@@ -722,7 +751,7 @@ class RostoOledRuntime:
                             dados = self._ler_saude()
                             if dados.get("dispositivo") != self._pareamento_usb["dispositivo"]:
                                 raise ConnectionError("identidade_tcp_divergente")
-                        porta = self._config_wifi.endpoint
+                        porta = getattr(self._serial, "endpoint", "") or self._config_wifi.endpoint
                     elif self._serial is None:
                         self._identidade_usb_verificada = False
                         self._pareamento_usb = validar_identidade_corpo_usb(self.identidade_usb_getter())
@@ -794,6 +823,17 @@ class RostoOledRuntime:
                     self._erro_expressao = "aguardando_evento" if self._expressao_suportada else "firmware_sem_expressao"
                     self._escrever(f"RCAPS 1 {self._sessao}")
                     self._rampa_suportada = self._esperar(f"RCAPS 1 {self._sessao} RAMPA1", .3, opcional=True)
+                    self._escrever(f"ROCAPS 1 {self._sessao}")
+                    self._rota_viva_suportada = self._esperar(f"ROCAPS 1 {self._sessao} ROTA1", .3, opcional=True)
+                    if self._rota_viva_suportada:
+                        self._escrever(f"RLCAPS 1 {self._sessao}")
+                        self._rota_viva_longa = self._esperar(f"RLCAPS 1 {self._sessao} LONGAROTA1", .3, opcional=True)
+                        if self._rota_viva_longa:
+                            self._escrever(f"RVCAPS 1 {self._sessao}")
+                            self._rota_curiosa = self._esperar(f"RVCAPS 1 {self._sessao} CURIOSA1", .3, opcional=True)
+                            if self._rota_curiosa:
+                                self._escrever(f"RCCAPS 1 {self._sessao}")
+                                self._rota_continua = self._esperar(f"RCCAPS 1 {self._sessao} CONTINUA1", .3, opcional=True)
                     self._escrever(f"DCAPS 1 {self._sessao}")
                     self._sensores_suportados = self._esperar(f"DCAPS 1 {self._sessao} SENSORES2", .3, opcional=True)
                     if self._sensores_suportados:
@@ -821,7 +861,7 @@ class RostoOledRuntime:
                 self._sincronizar_falha()
                 self._sincronizar_presenca()
                 self._sincronizar_som(rosto)
-                if self._sensores_usb_ativos():
+                if self._sensores_consulta_rapida_ativos():
                     # O render e os overlays aguardam o OLED físico. Atualizar
                     # também depois deles evita somar essa espera ao próximo FACE.
                     self._consultar_sensores()
@@ -867,6 +907,10 @@ class RostoOledRuntime:
         self._motor_suportado = self._glitch_suportado = False
         self._limite_motor_ms = 500
         self._rampa_suportada = False
+        self._rota_viva_suportada = False
+        self._rota_viva_longa = False
+        self._rota_curiosa = False
+        self._rota_continua = False
         self._sensores_suportados = False
         self._imu_suportada = False
         self._imu, self._imu_em = {}, float("-inf")
@@ -941,8 +985,25 @@ class RostoOledRuntime:
 
     def mover_corpo(self, pwm_esquerdo: int, pwm_direito: int, duracao_ms: int,
                     *, validar_inicio: Callable[[], bool] | None = None, suave: bool = False,
-                    angulo_graus: int | None = None) -> dict[str, Any]:
-        """Um pulso finito. Repetição/reconexão jamais reenviam MOTOR."""
+                    angulo_graus: int | None = None, rota_viva: bool = False, rota_continua: bool = False,
+                    validar_continuidade: Callable[[], bool] | None = None,
+                    limite_rota_continua_s: int | None = None) -> dict[str, Any]:
+        """Movimento finito ou lease renovavel; jamais reenvia MOTOR apos falha."""
+        if limite_rota_continua_s is not None and (not rota_continua
+                or type(limite_rota_continua_s) is not int or not 8<=limite_rota_continua_s<=20):
+            return self._receipt_motor(ok=False,motivo="janela_rota_continua_invalida")
+        if validar_continuidade is not None and (not rota_viva or not callable(validar_continuidade)):
+            return self._receipt_motor(ok=False, motivo="autorizacao_continuidade_invalida")
+        vigencia = validar_continuidade or validar_inicio
+        if type(rota_continua) is not bool or (rota_continua and (
+                rota_viva is not True or duracao_ms != 5000 or not callable(validar_inicio))):
+            return self._receipt_motor(ok=False, motivo="rota_continua_invalida")
+        if (type(rota_viva) is not bool or
+                (rota_viva and (suave or angulo_graus is not None or
+                    any(type(v) is not int for v in (pwm_esquerdo, pwm_direito, duracao_ms)) or
+                    not (170 <= pwm_esquerdo <= 200 and 170 <= pwm_direito <= 200
+                         and 350 <= duracao_ms <= 5000)))):
+            return self._receipt_motor(ok=False, motivo="rota_viva_invalida")
         if (type(suave) is not bool or any(type(v) is not int for v in (pwm_esquerdo, pwm_direito, duracao_ms))
                 or not -255 <= pwm_esquerdo <= 255 or not -255 <= pwm_direito <= 255
                 or not 50 <= duracao_ms <= (5000 if angulo_graus is not None else self._limite_motor_ms)
@@ -968,6 +1029,7 @@ class RostoOledRuntime:
             return self._receipt_motor(ok=False, motivo="piso_pwm_incompativel_com_giro_medido")
         cancelar = threading.Event()
         pwm = parada = False
+        fim_programado = False
         motivo = ""
         sessao_operacao = ""
         serial_operacao: Any = None
@@ -984,6 +1046,12 @@ class RostoOledRuntime:
                     motivo = "corpo_indisponivel"
                 elif not self._motor_suportado:
                     motivo = "firmware_sem_motor"
+                elif rota_viva and (not self._rota_viva_suportada or
+                        (duracao_ms > 1400 and not self._rota_viva_longa) or
+                        (duracao_ms > 3200 and not self._rota_curiosa) or
+                        (rota_continua and not self._rota_continua) or
+                        not (170 <= pwm_esquerdo <= 200 and 170 <= pwm_direito <= 200)):
+                    motivo = "firmware_sem_rota_viva_ou_pwm_incompativel"
                 elif suave and not self._rampa_suportada:
                     motivo = "firmware_sem_rampa"
                 elif duracao_ms > self._limite_motor_ms:
@@ -998,7 +1066,7 @@ class RostoOledRuntime:
                     self._seq_motor += 1
                     sessao_operacao, serial_operacao = self._sessao, self._serial
                     campos = f"{self._sessao} {self._seq_motor} {pwm_esquerdo} {pwm_direito} {duracao_ms}"
-                    versao = 2 if suave else 1
+                    versao = 5 if rota_continua else 4 if rota_viva else 2 if suave else 1
                     self._motor_em_pulso = True
                     if angulo_graus is None:
                         self._escrever(f"MOTOR {versao} {campos}")
@@ -1007,16 +1075,27 @@ class RostoOledRuntime:
                     esperado = (f"MACK {versao} {campos}" if angulo_graus is None else
                                 f"TURNPWM 1 {self._sessao} {self._seq_motor}")
                     pwm = self._esperar(esperado, 0.5, opcional=True,
-                        cancelar=lambda: cancelar.is_set() or (validar_inicio is not None and not validar_inicio()))
+                        cancelar=lambda: cancelar.is_set() or (vigencia is not None and not vigencia()))
                     motivo = ("" if pwm else "concessao_expirada_antes_do_motor"
                               if validar_inicio is not None and not validar_inicio() else "sem_confirmacao_pwm")
+                    self._rota_loop_ativo = bool(rota_continua and (pwm or self._risco_motor))
             except Exception as erro:
                 motivo = type(erro).__name__ + ":" + str(erro)[:100]
         try:
             if pwm or self._risco_motor:
                 # Solta o lock serial: STOP e heartbeats podem passar durante o pulso.
-                prazo_movimento = time.monotonic() + duracao_ms / 1000 + .02
-                prazo_reflexo = time.monotonic() + 3.3
+                inicio_confirmado = time.monotonic()
+                prazo_movimento = inicio_confirmado + duracao_ms / 1000 + .02
+                prazo_rota=inicio_confirmado+limite_rota_continua_s if limite_rota_continua_s is not None else None
+                proxima_renovacao = inicio_confirmado
+                renovacao = 0
+                renovacoes_ok = 0
+                ultima_renovacao = inicio_confirmado
+                maior_intervalo_lease = 0.0
+                proxima_imu = inicio_confirmado
+                proxima_vigia = inicio_confirmado + .15
+                # O reflexo comeca na colisao, nao no inicio da caminhada.
+                prazo_reflexo = None
                 proxima_consulta = time.monotonic()
                 proxima_face = time.monotonic() + .5
                 while not cancelar.is_set():
@@ -1026,11 +1105,91 @@ class RostoOledRuntime:
                         if self._giro_resultado:
                             motivo = "" if self._giro_resultado["resultado"] == "ALVO" else "giro:" + self._giro_resultado["resultado"]
                             break
-                    if validar_inicio is not None and not validar_inicio():
-                        motivo = "concessao_expirada_antes_do_motor"
+                    if self._deve_parar() or (vigencia is not None and not vigencia()):
+                        motivo = "rota_continua_encerrada" if rota_continua else "concessao_expirada_antes_do_motor"
                         cancelar.set()
                         break
-                    if (self._sensores_suportados or self._imu_suportada) and time.monotonic() >= proxima_consulta:
+                    if prazo_rota is not None and not self._risco_motor and time.monotonic()>=prazo_rota:
+                        # Termino planejado nao e falha de Wi-Fi nem revogacao.
+                        # O finally ainda exige SACK, mesmo nesta conclusao.
+                        fim_programado=True
+                        break
+                    if rota_continua and not self._risco_motor and time.monotonic() >= proxima_renovacao:
+                        renovacao += 1
+                        campos_lease = f"{sessao_operacao} {self._seq_motor}"
+                        fim = []
+                        def capturar_fim(linha):
+                            prefixo = f"RSTOP 1 {campos_lease} "
+                            if linha.startswith(prefixo):
+                                fim.append(linha[len(prefixo):][:40])
+                                return True
+                            return False
+                        with self._lock:
+                            if cancelar.is_set() or not vigencia() or sessao_operacao != self._sessao:
+                                motivo = "rota_continua_encerrada"
+                                break
+                            self._escrever(f"RKEEP 1 {campos_lease} {renovacao}")
+                            renovou = self._esperar(f"RACK 1 {campos_lease} {renovacao}", .35,
+                                opcional=True, capturar=capturar_fim,
+                                cancelar=lambda: cancelar.is_set() or not vigencia())
+                            # HAZARD pode chegar junto do RSTOP. GUARD
+                            # correlacionado tambem recupera a notificacao.
+                            if (fim or not renovou) and not self._risco_motor and self._sensores_suportados:
+                                self._consultar_sensores()
+                                g = self._protecao
+                                if g.get("motor_origem_seq") == self._seq_motor and g.get("reflexo_ativo") is True:
+                                    if g.get("risco") == "OBSTACULO" or (fim and fim[0] == "OBSTACULO"):
+                                        self._risco_motor = "OBSTACULO"
+                        if not self._risco_motor:
+                            if fim:
+                                motivo = "rota_fim:" + fim[0]
+                                break
+                            if not renovou:
+                                motivo = "rota_continua_encerrada" if not vigencia() else "sem_confirmacao_renovacao_rota"
+                                break
+                        if renovou and not fim and not self._risco_motor:
+                            agora_lease = time.monotonic()
+                            maior_intervalo_lease = max(maior_intervalo_lease, agora_lease-ultima_renovacao)
+                            ultima_renovacao = agora_lease
+                            renovacoes_ok += 1
+                        proxima_renovacao = time.monotonic() + .25
+                    if rota_continua:
+                        # Um unico trabalho por iteracao. Entre trabalhos o
+                        # lease tem prioridade; nenhum efeito ornamental
+                        # ou consulta de saude pode atrasar a tracao.
+                        agora_io = time.monotonic()
+                        with self._lock:
+                            if cancelar.is_set() or not vigencia() or sessao_operacao != self._sessao:
+                                motivo = "rota_continua_encerrada"
+                                break
+                            tarefas = [(proxima_face, "face")]
+                            if self._sensores_suportados:
+                                tarefas.append((proxima_consulta, "dist"))
+                            if self._imu_suportada:
+                                tarefas.append((proxima_imu, "imu"))
+                            if self._vigia_suportada:
+                                tarefas.append((proxima_vigia, "vigia"))
+                            prazo_io, tarefa = min(tarefas)
+                            # Nao deixa consultas lentas monopolizarem a fila.
+                            if self._risco_motor and prazo_reflexo is None and self._sensores_suportados:
+                                prazo_io, tarefa = agora_io, "dist"
+                            elif agora_io - self._ultimo_ack >= 1.5:
+                                prazo_io, tarefa = agora_io, "face"
+                            if agora_io >= prazo_io:
+                                if tarefa == "face":
+                                    self._face_essencial_rota()
+                                    proxima_face = time.monotonic() + .65
+                                elif tarefa == "dist":
+                                    self._consultar_sensores()
+                                    proxima_consulta = time.monotonic() + (.08 if self._risco_motor else .20)
+                                elif tarefa == "imu":
+                                    self._consultar_imu()
+                                    proxima_imu = time.monotonic() + .18
+                                else:
+                                    self._sincronizar_vigia()
+                                    proxima_vigia = time.monotonic() + .35
+                    elif (self._sensores_suportados or self._imu_suportada) and (time.monotonic() >= proxima_consulta
+                            or self._risco_motor and prazo_reflexo is None):
                         with self._lock:
                             self._consultar_sensores()
                             self._consultar_imu()
@@ -1042,11 +1201,21 @@ class RostoOledRuntime:
                         proxima_consulta = time.monotonic() + .05
                     if self._risco_motor:
                         motivo = "interrompido_por_protecao:" + self._risco_motor
-                        if not self._protecao.get("reflexo_ativo") or time.monotonic() >= prazo_reflexo:
+                        if prazo_reflexo is None:
+                            prazo_reflexo = time.monotonic() + 3.3
+                            if rota_continua and self._sensores_suportados:
+                                with self._lock:
+                                    self._consultar_sensores()
+                                proxima_consulta = time.monotonic() + .08
+                        # Nao renova MOTOR; apenas acompanha o reflexo local.
+                        # Uma falha eletrica, manuseio ou STOP continua cortando.
+                        if (self._risco_motor not in {"OBSTACULO", "BORDA", "BORDA_SEM_RETORNO"}
+                                or not self._protecao.get("reflexo_ativo")
+                                or time.monotonic() >= prazo_reflexo):
                             break
-                    elif time.monotonic() >= prazo_movimento:
+                    elif not rota_continua and time.monotonic() >= prazo_movimento:
                         break
-                    cancelar.wait(.02 if self._risco_motor else min(.05, max(0, prazo_movimento - time.monotonic())))
+                    cancelar.wait(.02 if self._risco_motor else .05 if rota_continua else min(.05, max(0, prazo_movimento - time.monotonic())))
         except Exception as erro:
             motivo = type(erro).__name__ + ":" + str(erro)[:100]
         finally:
@@ -1062,12 +1231,15 @@ class RostoOledRuntime:
                 except Exception as erro:
                     motivo = motivo or type(erro).__name__ + ":" + str(erro)[:100]
                     self._fechar()
+                self._rota_loop_ativo = False
                 self._motor_cancelar = None
                 self._motor_em_pulso = False
                 if sessao_alterada:
                     motivo = "sessao_alterada"
                 elif cancelado:
                     motivo = "movimento_cancelado"
+                if fim_programado and self._risco_motor and not motivo:
+                    motivo="interrompido_por_protecao:"+self._risco_motor
                 self._motor_pwm_confirmado, self._motor_parada_confirmada = pwm, parada
                 self._erro_motor = motivo
                 try:
@@ -1077,6 +1249,32 @@ class RostoOledRuntime:
         receipt = self._receipt_motor(ok=pwm and parada and not sessao_alterada and not cancelado and not motivo,
                                    motivo=motivo, pwm=pwm, parada=parada, cancelado=cancelado,
                                    esquerdo=pwm_esquerdo, direito=pwm_direito, duracao=duracao_ms)
+        if rota_continua:
+            receipt["rota_continua"] = True
+            receipt["fim_programado"] = bool(fim_programado and receipt["ok"])
+            receipt["janela_passeio_s"] = limite_rota_continua_s
+            receipt["renovacoes_confirmadas"] = locals().get("renovacoes_ok", 0)
+            receipt["maior_intervalo_lease_ms"] = round(locals().get("maior_intervalo_lease", 0.0)*1000)
+            receipt["duracao_sessao_observada_ms"] = int(max(0, time.monotonic()-locals().get("inicio_confirmado", time.monotonic()))*1000)
+            try:
+                destino = Path(__file__).resolve().parents[2] / "artifacts" / "rosto_oled" / "rota_diagnostico.jsonl"
+                destino.parent.mkdir(parents=True, exist_ok=True)
+                if destino.exists() and destino.stat().st_size > 65536:
+                    destino.replace(destino.with_suffix(".anterior.jsonl"))
+                frente = self._sensores.get("frente", {})
+                dado = {"hora": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "motivo": motivo or ("fim_programado" if receipt["fim_programado"] else ""),
+                    "janela_passeio_s":limite_rota_continua_s,
+                    "duracao_ms": receipt["duracao_sessao_observada_ms"],
+                    "renovacoes": receipt["renovacoes_confirmadas"], "parada": parada,
+                    "maior_intervalo_lease_ms": receipt["maior_intervalo_lease_ms"],
+                    "risco": self._risco_motor, "fase_protecao": self._protecao.get("fase"),
+                    "tentativa_busca": self._protecao.get("tentativa_busca"),
+                    "frontal": {k: frente.get(k) for k in ("estado","mm","status","idade_ms")}}
+                with destino.open("a", encoding="utf-8") as arq:
+                    arq.write(json.dumps(dado, ensure_ascii=True) + "\n")
+            except OSError:
+                pass
         if angulo_graus is not None:
             resultado = dict(self._giro_resultado)
             medido = resultado.get("rotacao_graus")
@@ -1119,8 +1317,10 @@ class RostoOledRuntime:
         e = -pwm if angulo_graus > 0 else pwm
         return self.mover_corpo(e, -e, 5000, angulo_graus=angulo_graus)
 
-    def _sensores_usb_ativos(self) -> bool:
-        return (self._sensores_suportados and self.porta != "CORPO_VIRTUAL" and self._config_wifi_path is None
+    def _sensores_consulta_rapida_ativos(self) -> bool:
+        # USB e TCP precisam publicar amostras recentes; BLE e simulador
+        # preservam o comportamento anterior.
+        return (self._sensores_suportados and self.porta != "CORPO_VIRTUAL"
                 and self._config_ble_path is None)
 
     def executar(self, *, deve_parar: Callable[[], bool], aguardar_fn: Callable[[float], Any]) -> None:
@@ -1141,8 +1341,14 @@ class RostoOledRuntime:
                     if self.relatar_falha:
                         self.relatar_falha("rosto_oled", "preparacao_rede_local", erro=erro)
             while not deve_parar():
+                if self._rota_loop_ativo:
+                    # Publica a telemetria do owner sem transmitir comandos.
+                    self._publicar()
+                    if aguardar_fn(.25):
+                        break
+                    continue
                 ok = self.sincronizar()
-                pausa = (0.02 if self._sensores_usb_ativos() else 0.25) if ok else 3.0
+                pausa = (0.02 if self._sensores_consulta_rapida_ativos() else 0.25) if ok else 3.0
                 if aguardar_fn(pausa):
                     break
         finally:

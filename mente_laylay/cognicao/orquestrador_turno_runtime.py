@@ -1936,6 +1936,7 @@ def verificar_fala_do_turno(namespace_getter, fala: str, *, origem: str='convers
         and callable(montar_fundamentacao)
     ):
         titulo_candidato = titulos_candidatos[0]
+        pesquisa_candidata = {}
         try:
             pesquisa_candidata = pesquisa_runtime.pesquisar_contexto_tema(
                 titulo_candidato,

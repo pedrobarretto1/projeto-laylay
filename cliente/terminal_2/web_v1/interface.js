@@ -847,7 +847,7 @@ function receiveEvent(input) {
   } else if(type==='dashboard_state') {
     if(msg.dashboard&&typeof msg.dashboard==='object')state.dashboard=msg.dashboard;
   } else if(type==='conversations_state') {
-    if(msg.conversations)setConversationSnapshot(msg.conversations,msg.success===true&&['create','select','delete','list'].includes(msg.action));
+    if(msg.conversations)setConversationSnapshot(msg.conversations,msg.success===true&&['create','select','delete','list','sync'].includes(msg.action));
     if(id)(state.pending[id]||(state.pending[id]={})).state=msg.success?'confirmed':'failed';
     if(msg.success&&['create','select','delete'].includes(msg.action))goPage('chat');
     if(!msg.success)toast(msg.message||'A conversa não foi alterada.');

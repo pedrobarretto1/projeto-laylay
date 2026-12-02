@@ -196,7 +196,7 @@ class AroPresenca(QWidget):
         pix = QPixmap(str(self._avatar_path(emocao)))
         self._pixmap = pix.scaled(
             self._tamanho - 8, self._tamanho - 8,
-            Qt.KeepAspectRatio, Qt.SmoothTransformation,
+            Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation,
         ) if not pix.isNull() else QPixmap()
         if self._ativo and not self._reduzir_movimento and not self.timer.isActive():
             self.timer.start(90)
@@ -220,7 +220,7 @@ class AroPresenca(QWidget):
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         cor = QColor(self._cor)
         cor.setAlpha(205 if not self._ativo else int(135 + 90 * abs(0.5 - self._fase) * 2))
         painter.setPen(QPen(cor, 2))
@@ -277,7 +277,7 @@ class AvatarUsuario(QWidget):
     ) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(
-            QPainter.Antialiasing
+            QPainter.RenderHint.Antialiasing
         )
 
         area = self.rect().adjusted(
@@ -299,8 +299,8 @@ class AvatarUsuario(QWidget):
             imagem = self._pixmap.scaled(
                 area.width(),
                 area.height(),
-                Qt.KeepAspectRatioByExpanding,
-                Qt.SmoothTransformation,
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation,
             )
 
             recorte = QPainterPath()
@@ -334,12 +334,12 @@ class AvatarUsuario(QWidget):
                 )
             )
             painter.setBrush(
-                Qt.NoBrush
+                Qt.BrushStyle.NoBrush
             )
             painter.drawEllipse(area)
             return
 
-        painter.setPen(Qt.NoPen)
+        painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(
             QColor("#A9A2A7")
         )
@@ -393,7 +393,7 @@ class MensagemWidget(QFrame):
             if papel == "assistant"
             else LARGURA_MAXIMA_MENSAGEM_USUARIO
         )
-        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(
             16, 11, 16, 10
@@ -404,8 +404,8 @@ class MensagemWidget(QFrame):
         self.corpo = QLabel(texto)
         self.corpo.setObjectName("messageText")
         self.corpo.setWordWrap(True)
-        self.corpo.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
-        self.corpo.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.corpo.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        self.corpo.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
         # Metadados de entrega da mensagem:
         # Só o texto fica dentro do balão.
@@ -468,7 +468,7 @@ class IndicadorPensando(QFrame):
         super().__init__()
         self.setObjectName("thinkingIndicator")
         self.setMaximumWidth(220)
-        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(14, 9, 14, 9)
         lay.setSpacing(8)
@@ -488,7 +488,7 @@ class IndicadorPensando(QFrame):
             ponto = QLabel("●", pontos_box)
             ponto.setObjectName("thinkingDots")
             ponto.setFixedWidth(8)
-            ponto.setAlignment(Qt.AlignCenter)
+            ponto.setAlignment(Qt.AlignmentFlag.AlignCenter)
             efeito = QGraphicsOpacityEffect(ponto)
             efeito.setOpacity(1.0 if reduzir_movimento or indice == 0 else 0.24)
             ponto.setGraphicsEffect(efeito)
@@ -506,7 +506,7 @@ class IndicadorPensando(QFrame):
                     animacao = QPropertyAnimation(efeito, b"opacity", pulso)
                     animacao.setDuration(210)
                     animacao.setEndValue(1.0 if indice == fase else 0.24)
-                    animacao.setEasingCurve(QEasingCurve.InOutSine)
+                    animacao.setEasingCurve(QEasingCurve.Type.InOutSine)
                     pulso.addAnimation(animacao)
                 grupo.addAnimation(pulso)
             grupo.setLoopCount(-1)
@@ -607,15 +607,15 @@ class Composer(QFrame):
         self.botao.clicked.connect(self._emitir)
         linha.addWidget(self.microfone)
         linha.addWidget(self.editor, 1)
-        linha.addWidget(self.botao, 0, Qt.AlignVCenter)
+        linha.addWidget(self.botao, 0, Qt.AlignmentFlag.AlignVCenter)
         lay.addLayout(linha)
         self.ajuda = QLabel("Enter para enviar  ·  Shift + Enter para nova linha")
         self.ajuda.setObjectName("composerHint")
-        lay.addWidget(self.ajuda, 0, Qt.AlignHCenter)
+        lay.addWidget(self.ajuda, 0, Qt.AlignmentFlag.AlignHCenter)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         if obj is self.editor and event.type() == event.Type.KeyPress:
-            if event.key() in (Qt.Key_Return, Qt.Key_Enter) and not (event.modifiers() & Qt.ShiftModifier):
+            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not (event.modifiers() & Qt.KeyboardModifier.ShiftModifier):
                 self._emitir()
                 return True
         return super().eventFilter(obj, event)
@@ -659,15 +659,15 @@ class PaginaConfiguracoes(QWidget):
         self.scroll = scroll
         scroll.setObjectName("settingsScroll")
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
 
         conteudo = QWidget()
         self.conteudo = conteudo
         conteudo.setObjectName("settingsContent")
         conteudo.setMaximumWidth(1080)
-        conteudo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        conteudo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.conteudo_lay = QVBoxLayout(conteudo)
         lay = self.conteudo_lay
         lay.setContentsMargins(36, 32, 36, 44)
@@ -746,7 +746,7 @@ class PaginaConfiguracoes(QWidget):
         self.acao_chave.currentIndexChanged.connect(self._acao_chave_alterada)
         self.chave = QLineEdit()
         self.chave.setObjectName("settingsField")
-        self.chave.setEchoMode(QLineEdit.Password)
+        self.chave.setEchoMode(QLineEdit.EchoMode.Password)
         self.chave.setPlaceholderText("Cole uma nova chave; ela nunca será exibida novamente")
         chave_lay.addLayout(self.linha_estado_chave)
         chave_lay.addWidget(self.acao_chave)
@@ -899,10 +899,10 @@ class PaginaConfiguracoes(QWidget):
             "OpenRouter\nAPI" if compacto else "OpenRouter\nAPI protegida"
         )
         self.linha_provider.setDirection(
-            QBoxLayout.TopToBottom if estreito else QBoxLayout.LeftToRight
+            QBoxLayout.Direction.TopToBottom if estreito else QBoxLayout.Direction.LeftToRight
         )
         self.linha_estado_chave.setDirection(
-            QBoxLayout.TopToBottom if estreito else QBoxLayout.LeftToRight
+            QBoxLayout.Direction.TopToBottom if estreito else QBoxLayout.Direction.LeftToRight
         )
 
     def _provedor_selecionado(self) -> str:
@@ -1154,7 +1154,7 @@ class PaginaAdiada(QFrame):
             barra.setMaximumWidth(int(440 * largura / 100))
             card_lay.addWidget(barra)
 
-        layout.addWidget(card, 0, Qt.AlignHCenter)
+        layout.addWidget(card, 0, Qt.AlignmentFlag.AlignHCenter)
         layout.addStretch()
 
 
@@ -1291,7 +1291,7 @@ class JanelaLaylay(QMainWindow):
         worker.mensagem.connect(self.receber)
         worker.conectado.connect(self.estado_conexao)
         worker.falha.connect(self.falha_conexao)
-        self.enviar_json.connect(worker.enfileirar, Qt.DirectConnection)
+        self.enviar_json.connect(worker.enfileirar, Qt.ConnectionType.DirectConnection)
 
     def _montar(self) -> None:
         raiz = QWidget(objectName="root")
@@ -1366,8 +1366,8 @@ class JanelaLaylay(QMainWindow):
             QSize(19, 19)
         )
         self.nova.setSizePolicy(
-            QSizePolicy.Expanding,
-            QSizePolicy.Fixed,
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
         )
         self.nova.setToolTip(
             "Criar um novo chat"
@@ -1462,7 +1462,7 @@ class JanelaLaylay(QMainWindow):
         self.indicador_navegacao = QFrame(self.sidebar)
         self.indicador_navegacao.setObjectName("navIndicator")
         self.indicador_navegacao.setAttribute(
-            Qt.WA_TransparentForMouseEvents,
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents,
             True,
         )
         self.indicador_navegacao.hide()
@@ -1527,8 +1527,8 @@ class JanelaLaylay(QMainWindow):
         self.conversas_scroll = QScrollArea(self.sidebar)
         self.conversas_scroll.setObjectName("conversationList")
         self.conversas_scroll.setWidgetResizable(True)
-        self.conversas_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.conversas_scroll.setFrameShape(QFrame.NoFrame)
+        self.conversas_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.conversas_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.conversas_scroll.setMinimumHeight(80)
         self.conversas_scroll.setMaximumHeight(230)
         self.conversas_container = QWidget()
@@ -1637,7 +1637,7 @@ class JanelaLaylay(QMainWindow):
             "profileHeart"
         )
         self.profile_heart.setAlignment(
-            Qt.AlignCenter
+            Qt.AlignmentFlag.AlignCenter
         )
 
         profile_top.addWidget(
@@ -1760,7 +1760,7 @@ class JanelaLaylay(QMainWindow):
         self.chat_cabecalho = QFrame(objectName="chatHeader")
         self.chat_cabecalho.setMaximumWidth(920)
         self.chat_cabecalho.setSizePolicy(
-            QSizePolicy.Expanding, QSizePolicy.Preferred,
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred,
         )
         chat_head_lay = QHBoxLayout(self.chat_cabecalho)
         chat_head_lay.setContentsMargins(
@@ -1768,7 +1768,7 @@ class JanelaLaylay(QMainWindow):
         )
         chat_head_lay.setSpacing(20)
         self.mascote_inicio = MascoteLaylay(self.chat_cabecalho, tamanho=112, reduzir_movimento=self._reduzir_movimento)
-        chat_head_lay.addWidget(self.mascote_inicio, 0, Qt.AlignVCenter)
+        chat_head_lay.addWidget(self.mascote_inicio, 0, Qt.AlignmentFlag.AlignVCenter)
         chat_head_textos = QVBoxLayout()
         chat_head_textos.setSpacing(5)
         hora = datetime.now().hour
@@ -1784,39 +1784,39 @@ class JanelaLaylay(QMainWindow):
         chat_head_textos.addWidget(self.chat_saudacao)
         chat_head_textos.addWidget(self.chat_subtitulo)
         chat_head_lay.addLayout(chat_head_textos, 1)
-        chat_lay.addWidget(self.chat_cabecalho, 0, Qt.AlignHCenter)
+        chat_lay.addWidget(self.chat_cabecalho, 0, Qt.AlignmentFlag.AlignHCenter)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.feed = QWidget()
-        self.feed.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        self.feed.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         self.feed_lay = QVBoxLayout(self.feed)
         # O contrato de tamanho precisa acompanhar inserções dinâmicas. Sem esta
         # restrição o QScrollArea conserva a altura do viewport e deixa mensagens
         # reais fora da geometria rolável até uma invalidação posterior.
-        self.feed_lay.setSizeConstraint(QLayout.SetMinAndMaxSize)
+        self.feed_lay.setSizeConstraint(QLayout.SizeConstraint.SetMinAndMaxSize)
         self.feed_lay.setContentsMargins(
             24, 28, 24, 22
         )
         self.feed_lay.setSpacing(16)
         self.vazio = QFrame(objectName="emptyState")
-        self.vazio.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+        self.vazio.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
         vazio_lay = QVBoxLayout(self.vazio)
         vazio_lay.setContentsMargins(32, 50, 32, 50)
         vazio_lay.setSpacing(10)
         vazio_t = QLabel("✦")
         vazio_t.setObjectName("emptyMark")
-        vazio_t.setAlignment(Qt.AlignCenter)
+        vazio_t.setAlignment(Qt.AlignmentFlag.AlignCenter)
         vazio_h = QLabel("A conversa começa aqui.")
         vazio_h.setObjectName("emptyTitle")
-        vazio_h.setAlignment(Qt.AlignCenter)
-        vazio_h.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        vazio_h.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        vazio_h.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         vazio_p = QLabel("Converse, peça alguma coisa ou traga aquela bagunça que você chama de ideia.")
         vazio_p.setObjectName("emptyCopy")
-        vazio_p.setAlignment(Qt.AlignCenter)
+        vazio_p.setAlignment(Qt.AlignmentFlag.AlignCenter)
         vazio_p.setWordWrap(True)
-        vazio_p.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        vazio_p.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         vazio_lay.addWidget(vazio_t)
         vazio_lay.addWidget(vazio_h)
         vazio_lay.addWidget(vazio_p)
@@ -1850,7 +1850,7 @@ class JanelaLaylay(QMainWindow):
         self.composer = Composer()
         self.composer.setMaximumWidth(920)
         self.composer.setSizePolicy(
-            QSizePolicy.Expanding, QSizePolicy.Preferred,
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred,
         )
         self.composer.enviar.connect(self.enviar_texto)
         self.composer.enviar.connect(
@@ -1863,7 +1863,7 @@ class JanelaLaylay(QMainWindow):
         self.composer.alternar_voz.connect(
             lambda: self.solicitar_modo("voice" if self._modo == "chat" else "chat")
         )
-        chat_lay.addWidget(self.composer, 0, Qt.AlignHCenter)
+        chat_lay.addWidget(self.composer, 0, Qt.AlignmentFlag.AlignHCenter)
         conversa_lay.addWidget(self.chat_surface, 1)
         self.central_inteligente = PainelCentralInteligente()
         self.central_inteligente.acao_solicitada.connect(
@@ -1902,8 +1902,8 @@ class JanelaLaylay(QMainWindow):
         self.inspector_scroll = QScrollArea()
         self.inspector_scroll.setObjectName("inspectorScroll")
         self.inspector_scroll.setWidgetResizable(True)
-        self.inspector_scroll.setFrameShape(QFrame.NoFrame)
-        self.inspector_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.inspector_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.inspector_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         inspector_conteudo = QWidget()
         inspector_conteudo.setObjectName("inspectorContent")
         inspector_conteudo_lay = QVBoxLayout(inspector_conteudo)
@@ -1920,10 +1920,10 @@ class JanelaLaylay(QMainWindow):
             titulo_central.hide()
         self.central_inteligente.estado.hide()
         self.central_inteligente.setSizePolicy(
-            QSizePolicy.Expanding, QSizePolicy.Maximum,
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum,
         )
         self.painel_lateral.setSizePolicy(
-            QSizePolicy.Expanding, QSizePolicy.Maximum,
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum,
         )
         inspector_conteudo_lay.addWidget(self.central_inteligente)
         inspector_conteudo_lay.addWidget(self.painel_lateral)
@@ -1984,7 +1984,7 @@ class JanelaLaylay(QMainWindow):
         for valor in (self.diag_conexao, self.diag_atividade, self.diag_modo):
             diag_lay.addWidget(valor)
         diag_lay.addSpacing(8)
-        diag_lay.addWidget(pedir, 0, Qt.AlignLeft)
+        diag_lay.addWidget(pedir, 0, Qt.AlignmentFlag.AlignLeft)
         diag_lay.addStretch()
         self.paginas.addWidget(diagnostico)
 
@@ -2232,13 +2232,13 @@ class JanelaLaylay(QMainWindow):
             opacidade.setDuration(365)
             opacidade.setStartValue(0.08)
             opacidade.setEndValue(1.0)
-            opacidade.setEasingCurve(QEasingCurve.OutCubic)
+            opacidade.setEasingCurve(QEasingCurve.Type.OutCubic)
 
             posicao = QPropertyAnimation(widget, b"pos", movimentos)
             posicao.setDuration(365)
             posicao.setStartValue(posicao_final + deslocamento)
             posicao.setEndValue(posicao_final)
-            posicao.setEasingCurve(QEasingCurve.OutCubic)
+            posicao.setEasingCurve(QEasingCurve.Type.OutCubic)
 
             movimentos.addAnimation(opacidade)
             movimentos.addAnimation(posicao)
@@ -2341,12 +2341,12 @@ class JanelaLaylay(QMainWindow):
         descida.setDuration(75)
         descida.setStartValue(1.0)
         descida.setEndValue(max(0.25, min(0.9, opacidade_minima)))
-        descida.setEasingCurve(QEasingCurve.OutCubic)
+        descida.setEasingCurve(QEasingCurve.Type.OutCubic)
         retorno = QPropertyAnimation(efeito, b"opacity", grupo)
         retorno.setDuration(max(100, int(duracao_retorno)))
         retorno.setStartValue(max(0.25, min(0.9, opacidade_minima)))
         retorno.setEndValue(1.0)
-        retorno.setEasingCurve(QEasingCurve.OutCubic)
+        retorno.setEasingCurve(QEasingCurve.Type.OutCubic)
         grupo.addAnimation(descida)
         grupo.addAnimation(retorno)
         identificador = id(widget)
@@ -2533,12 +2533,12 @@ class JanelaLaylay(QMainWindow):
         descer.setDuration(620)
         descer.setStartValue(1.0)
         descer.setEndValue(0.34)
-        descer.setEasingCurve(QEasingCurve.InOutSine)
+        descer.setEasingCurve(QEasingCurve.Type.InOutSine)
         subir = QPropertyAnimation(efeito, b"opacity", grupo)
         subir.setDuration(620)
         subir.setStartValue(0.34)
         subir.setEndValue(1.0)
-        subir.setEasingCurve(QEasingCurve.InOutSine)
+        subir.setEasingCurve(QEasingCurve.Type.InOutSine)
         grupo.addAnimation(descer)
         grupo.addAnimation(subir)
         grupo.setLoopCount(-1)
@@ -2596,7 +2596,7 @@ class JanelaLaylay(QMainWindow):
         movimento.setDuration(230)
         movimento.setStartValue(self.indicador_navegacao.geometry())
         movimento.setEndValue(destino)
-        movimento.setEasingCurve(QEasingCurve.OutCubic)
+        movimento.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._animacao_indicador_nav = movimento
 
         def finalizar() -> None:
@@ -2709,7 +2709,7 @@ class JanelaLaylay(QMainWindow):
             "entryDirection",
             "right" if papel == "user" else "left",
         )
-        linha_container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        linha_container.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         linha = QHBoxLayout(linha_container)
         linha.setContentsMargins(0, 0, 0, 0)
         if papel == "user":
@@ -2737,18 +2737,18 @@ class JanelaLaylay(QMainWindow):
                 coluna_mensagem.addWidget(
                     horario_label,
                     0,
-                    Qt.AlignRight,
+                    Qt.AlignmentFlag.AlignRight,
                 )
 
             coluna_mensagem.addWidget(
                 mensagem.status,
                 0,
-                Qt.AlignRight,
+                Qt.AlignmentFlag.AlignRight,
             )
             coluna_mensagem.addWidget(
                 mensagem.retry,
                 0,
-                Qt.AlignRight,
+                Qt.AlignmentFlag.AlignRight,
             )
 
             avatar_usuario = AvatarUsuario(
@@ -2764,7 +2764,7 @@ class JanelaLaylay(QMainWindow):
             linha.addWidget(
                 avatar_usuario,
                 0,
-                Qt.AlignTop,
+                Qt.AlignmentFlag.AlignTop,
             )
 
             if self.conversa_atual.text() == "Conversa atual":
@@ -2790,10 +2790,10 @@ class JanelaLaylay(QMainWindow):
                 coluna_mensagem.addWidget(
                     horario_label,
                     0,
-                    Qt.AlignLeft,
+                    Qt.AlignmentFlag.AlignLeft,
                 )
 
-            linha.addWidget(avatar, 0, Qt.AlignTop)
+            linha.addWidget(avatar, 0, Qt.AlignmentFlag.AlignTop)
             linha.addSpacing(5)
             linha.addLayout(coluna_mensagem)
             linha.addStretch(1)
@@ -2859,7 +2859,7 @@ class JanelaLaylay(QMainWindow):
             self.composer,
         ):
             widget.setFixedWidth(alvo)
-            self.chat_surface.layout().setAlignment(widget, Qt.AlignHCenter)
+            self.chat_surface.layout().setAlignment(widget, Qt.AlignmentFlag.AlignHCenter)
 
         viewport = max(0, self.scroll.viewport().width())
         largura_feed = min(alvo, max(260, viewport - 16))
@@ -2926,7 +2926,7 @@ class JanelaLaylay(QMainWindow):
         animacao.setDuration(190)
         animacao.setStartValue(barra.value())
         animacao.setEndValue(destino)
-        animacao.setEasingCurve(QEasingCurve.OutCubic)
+        animacao.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._animacao_scroll = animacao
 
         def finalizar() -> None:
@@ -2962,7 +2962,7 @@ class JanelaLaylay(QMainWindow):
         opacidade.setDuration(230)
         opacidade.setStartValue(0.10)
         opacidade.setEndValue(1.0)
-        opacidade.setEasingCurve(QEasingCurve.OutCubic)
+        opacidade.setEasingCurve(QEasingCurve.Type.OutCubic)
         grupo.addAnimation(opacidade)
         self._animacoes.append(grupo)
 
@@ -3178,7 +3178,7 @@ class JanelaLaylay(QMainWindow):
             opacidade.setDuration(180)
             opacidade.setStartValue(0.12)
             opacidade.setEndValue(1.0)
-            opacidade.setEasingCurve(QEasingCurve.OutCubic)
+            opacidade.setEasingCurve(QEasingCurve.Type.OutCubic)
             grupo.addAnimation(opacidade)
             self._animacao_entrada_pensando = grupo
 
@@ -3236,7 +3236,7 @@ class JanelaLaylay(QMainWindow):
                 altura.setDuration(150)
                 altura.setStartValue(altura_inicial)
                 altura.setEndValue(0)
-                altura.setEasingCurve(QEasingCurve.OutCubic)
+                altura.setEasingCurve(QEasingCurve.Type.OutCubic)
                 grupo.addAnimation(altura)
                 self._animacao_saida_pensando = grupo
                 self._container_saida_pensando = container
@@ -4051,7 +4051,7 @@ class JanelaLaylay(QMainWindow):
         opacidade.setDuration(230)
         opacidade.setStartValue(0.10)
         opacidade.setEndValue(1.0)
-        opacidade.setEasingCurve(QEasingCurve.OutCubic)
+        opacidade.setEasingCurve(QEasingCurve.Type.OutCubic)
         grupo.addAnimation(opacidade)
         self._animacao_troca_conversa = grupo
         self._efeito_troca_conversa = efeito
@@ -4081,17 +4081,17 @@ class JanelaLaylay(QMainWindow):
     def _mostrar_conversa_vazia(self) -> None:
         self._limpar_historico_visual()
         self.vazio = QFrame(objectName="emptyState")
-        self.vazio.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+        self.vazio.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
         lay = QVBoxLayout(self.vazio)
         titulo = QLabel("◕‿◕  Conversa nova, memória global intacta.")
         titulo.setObjectName("emptyTitle")
-        titulo.setAlignment(Qt.AlignCenter)
-        titulo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        titulo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        titulo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         texto = QLabel("Este chat começa sem referências nem assunto anterior.")
         texto.setObjectName("emptyCopy")
-        texto.setAlignment(Qt.AlignCenter)
+        texto.setAlignment(Qt.AlignmentFlag.AlignCenter)
         texto.setWordWrap(True)
-        texto.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        texto.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         lay.addWidget(titulo)
         lay.addWidget(texto)
         self.feed_lay.addStretch()
@@ -4145,12 +4145,12 @@ class JanelaLaylay(QMainWindow):
         opacidade.setDuration(210)
         opacidade.setStartValue(0.08)
         opacidade.setEndValue(1.0)
-        opacidade.setEasingCurve(QEasingCurve.OutCubic)
+        opacidade.setEasingCurve(QEasingCurve.Type.OutCubic)
         altura = QPropertyAnimation(linha, b"maximumHeight", grupo)
         altura.setDuration(250)
         altura.setStartValue(0)
         altura.setEndValue(altura_final)
-        altura.setEasingCurve(QEasingCurve.OutCubic)
+        altura.setEasingCurve(QEasingCurve.Type.OutCubic)
         grupo.addAnimation(opacidade)
         grupo.addAnimation(altura)
         self._animacoes_conversas.append(grupo)
@@ -4463,10 +4463,10 @@ class JanelaLaylay(QMainWindow):
             "Excluir conversa",
             f'Excluir "{titulo}" e todo o contexto deste chat?\n\n'
             "Suas memórias globais e ações já executadas serão preservadas.",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         )
-        if resposta == QMessageBox.Yes:
+        if resposta == QMessageBox.StandardButton.Yes:
             self._enviar_requisicao_conversa(
                 "conversation_delete", conversation_id=conversa_id,
             )

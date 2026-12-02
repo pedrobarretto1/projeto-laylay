@@ -191,6 +191,7 @@ class PreparadorRequisicaoLLMRuntime:
             permitir_durante_interacao=pedido.permitir_durante_interacao,
             tipo_chamada=pedido.tipo_chamada,
             classe_timeout=pedido.classe_timeout,
+            somente_texto=bool(pedido.contexto_canal and pedido.contexto_canal.somente_texto),
         )
 
     def diagnostico(self) -> dict[str, Any]:

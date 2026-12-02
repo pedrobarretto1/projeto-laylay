@@ -1,11 +1,11 @@
 [tool.pytest.ini_options]
-testpaths = ["scripts/tests"]
+testpaths = ["sandbox/testes"]
 pythonpath = [".", "scripts"]
 
 [tool.ruff]
 target-version = "py314"
 line-length = 120
-extend-exclude = ["build", "dist", "memoria", "dados"]
+extend-exclude = ["artifacts", "resultados_testes", "build", "dist", "memoria", "dados", ".bridge_backups", ".r1_v1_backup_pre_candidato"]
 
 [tool.ruff.lint]
 # Adoção gradual: começam bloqueando erros de sintaxe, nomes indefinidos e
@@ -20,6 +20,26 @@ warn_redundant_casts = true
 no_implicit_optional = true
 ignore_missing_imports = true
 show_error_codes = true
+
+[tool.pyright]
+pythonVersion = "3.14"
+typeCheckingMode = "standard"
+# Resultados e baselines são capturas da investigação. O código atual e o
+# sandbox continuam na análise do workspace.
+exclude = [
+    "artifacts",
+    "resultados_testes",
+    "build",
+    "dist",
+    "memoria",
+    "dados",
+    ".bridge_backups",
+    ".r1_v1_backup_pre_candidato",
+    ".venv314",
+    ".venv_neural314",
+    ".venv-build-cliente",
+]
+ignore = ["artifacts", "resultados_testes", ".bridge_backups", ".r1_v1_backup_pre_candidato"]
 
 [tool.coverage.run]
 branch = true

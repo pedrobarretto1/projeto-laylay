@@ -13,7 +13,10 @@ from typing import Any, Callable, Mapping
 from mente_laylay.autonomia.higiene_resposta_ia import limpar_resposta_da_ia
 from mente_laylay.integracao.registro_conversa_llm import PedidoModelo
 from mente_laylay.emocoes.contrato_causal import evento_corresponde_direcao_social_observada
-from mente_laylay.personalidade.compositor_evento_local import compor_reacao_evento_local
+from mente_laylay.personalidade.compositor_evento_local import (
+    compor_reacao_corporal_local, compor_reacao_evento_local,
+    fala_corporal_expoe_detalhe_interno, fato_publico_da_reacao_corporal,
+)
 
 
 class RespostaEventoRuntime:
@@ -76,6 +79,21 @@ class RespostaEventoRuntime:
     ) -> dict[str, str]:
         evento = turno.get("entrada_cognitiva")
         contrato = turno.get("contrato_fala")
+        corporal = dict(contrato or {}).get("observacao_corporal")
+        if corporal:
+            fato = fato_publico_da_reacao_corporal(corporal)
+            humor = (contrato.get("direcao_social") or {}).get("permite_humor") is True
+            tom = "Pode ter uma pitada de deboche sobre si mesma." if humor else "Seja delicada."
+            return {"role": "system", "content": (
+                "Você é a Laylay, uma companheira robótica simpática e descontraída. "
+                "Se fizer sentido comentar, reaja como quem acabou de passar pela situação, "
+                "em uma frase curta, em primeira pessoa e em português do Brasil. "
+                f"{tom} Reaja só ao seguinte fato: {fato} "
+                "Use o passado. Não narre leituras ou códigos e não invente dor, dano, colo, "
+                "queda, movimento executado, intenção do Pedro ou um perigo resolvido. "
+                "Não faça pedidos, promessas, perguntas ou comandos. Se não houver fato, "
+                'deixe a fala vazia. Retorne só {"fala":"...","comandos":[]}.'
+            )}
         envelope = {
             "canal": "evento_cognitivo",
             "natureza": "evento",
@@ -87,7 +105,7 @@ class RespostaEventoRuntime:
             "contrato_fala": {k:contrato[k] for k in (
                 "funcao","natureza_entrada","conteudos_obrigatorios","inferencias_proibidas",
                 "max_frases","permite_pergunta","permite_humor","direcao_social",
-                "respostas_recentes_evitar","ancora_factual_completa","observacao_corporal",
+                "respostas_recentes_evitar","ancora_factual_completa",
                 "autoriza_execucao") if k in contrato} if isinstance(contrato, Mapping) else {},
             "autoridade_usuario": False,
             "permissao_execucao": False,
@@ -103,25 +121,6 @@ class RespostaEventoRuntime:
             "\n\nDADOS DO EVENTO:\n"
             + json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
         )
-        corporal = dict(contrato or {}).get("observacao_corporal")
-        if corporal:
-            instrucao += (
-                "\nÉ seu próprio corpo robótico. Reaja ao fato em primeira pessoa, de forma reclamona "
-                "e fofa, em UMA frase curta de até 140 caracteres. Não narre telemetria nem diga 'sensor'. "
-                "Pode resmungar com leveza; não diga 'porque é fofo' ou 'tá com raiva': faça a graça, sem explicar o estilo. "
-                "Não insulte, não culpe Pedro, não fale em dor, dano, "
-                "bateria, cansaço, queda confirmada, colo ou pessoa segurando. Não peça ação nem faça "
-                "pergunta. Se o humor estiver contido pela direção social, seja delicada sem provocação. "
-                "Relate SEMPRE no passado: o episódio foi medido há poucos segundos, pode já ter terminado. "
-                "RECOMPONDO é recuperar a estabilidade, não um balanço que continua. Nunca prometa movimento."
-            )
-            if corporal.get("tipo_observacao") == "protecao_sensorial":
-                instrucao += (
-                    "\nO episódio veio das distâncias frontal/inferior, não da IMU: não invente inclinação, "
-                    "balanço ou colo. Medir obstáculo não identifica uma parede nem colisão; perder retorno "
-                    "inferior indica possível borda, não queda confirmada. Reaja ao que foi medido, "
-                    "sem afirmar que recuou, girou, encontrou saída ou resolveu o perigo."
-                )
         return {"role": "system", "content": instrucao}
 
     def processar(
@@ -161,6 +160,7 @@ class RespostaEventoRuntime:
             }
 
         contrato_fala = dict(leitura.get("contrato_fala") or {})
+        corporal = contrato_fala.get("observacao_corporal")
         if contrato_fala.get("motivo_supressao_reacao"):
             # A cognição conteve a oportunidade. Isso vale também para os
             # demais domínios: outra autora não deve compensar a ausência de
@@ -215,11 +215,10 @@ class RespostaEventoRuntime:
                 }
         else:
             try:
-                pacote = self.preparacao_prompt.preparar_pacote("")
-                mensagens = [
-                    dict(item) for item in pacote.mensagens
-                    if isinstance(item, Mapping)
-                ]
+                mensagens = []
+                if not corporal:
+                    pacote = self.preparacao_prompt.preparar_pacote("")
+                    mensagens.extend(dict(item) for item in pacote.mensagens if isinstance(item, Mapping))
                 mensagens.append(self._mensagem_evento(
                     leitura,
                     dominio=dominio,
@@ -264,12 +263,15 @@ class RespostaEventoRuntime:
         fala = str(fala or "").strip()
         if not vigente():
             return {"status":"observacao_expirada","agendada":False,"autoriza_execucao":False}
-        if contrato_fala.get("observacao_corporal"):
+        if corporal:
             from mente_laylay.cognicao.guardiao_alegacoes import validar_alegacoes_da_fala
             from mente_laylay.cognicao.validacao_contrato_fala import validar_aderencia_contrato_fala
             problemas = validar_alegacoes_da_fala(fala,plano={"contrato_fala":contrato_fala},origem="canal_voz")["problemas"]
+            if not comandos and not problemas and fala_corporal_expoe_detalhe_interno(fala):
+                fala = compor_reacao_corporal_local(contrato_fala)
+                problemas = validar_alegacoes_da_fala(fala,plano={"contrato_fala":contrato_fala},origem="canal_voz")["problemas"]
             aderencia = validar_aderencia_contrato_fala("",fala,contrato_fala=contrato_fala)
-            if comandos or len(fala)>140 or problemas or not aderencia.get("aceita"):
+            if comandos or len(fala)>140 or problemas or fala_corporal_expoe_detalhe_interno(fala) or not aderencia.get("aceita"):
                 return {"status":"reacao_corporal_rejeitada","agendada":False,"autoriza_execucao":False,
                         "comandos_descartados":len(comandos)}
         if not fala:

@@ -10,6 +10,7 @@
 #define LAYLAY_HABILITAR_MOTORES_BANCADA 1
 #define LAYLAY_LIMITE_MOTOR_TESTE_MS 5000
 #define LAYLAY_PWM_MINIMO_MOTOR 170
+#define LAYLAY_EXPLORACAO_VIRTUAL 1
 #include LAYLAY_SKETCH_HOST
 
 void amostraImu(uint8_t registro, float valor, float escala) {
@@ -36,6 +37,7 @@ void estadoHost() {
             << estadoFrente << ' ' << estadoImu(millis()) << '/' << manuseioImu(millis()) << ' '
             << riscoProtecao(millis()) << '\n';
   std::cout << "I " << episodioManuseio.fase << '\n';
+  std::cout << "G " << faseProtecao << '\n';
 }
 
 int main() {

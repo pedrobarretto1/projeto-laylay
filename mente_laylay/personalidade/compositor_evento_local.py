@@ -35,6 +35,67 @@ _REACOES_DESCRITIVAS: dict[str, tuple[str, ...]] = {
     "provocar_brincando": ("{fato} Essa confiança teve trabalho.", "Olha a confiança sendo testada. {fato}", "{fato} Deu trabalho para aquela confiança."),
 }
 
+_REACOES_CORPORAIS = {
+    # Fato que pode ser entregue à autoria, reação neutra e alternativa bem-humorada.
+    "RECOMPONDO": ("Voltei a ficar firme.", "Ufa, fiquei firme de novo.", "Ufa, minha pose voltou."),
+    "RESMUNGO": ("Balancei forte mais de uma vez ou por um tempo.",
+                 "Nossa, eu balancei um bocado.", "Balancei tanto que perdi a pose."),
+    "SUSTO": ("Meu corpo se mexeu de repente.", "Eita, levei um sustinho.", "Eita, até perdi a pose."),
+    "DESCONFIADA": ("Fiquei inclinada por um tempo.", "Fiquei meio torta por um tempo.",
+                   "Fiquei meio torta e a pose elegante ficou pra depois."),
+    "DESORIENTADA": ("Meu corpo ficou desequilibrado.", "Nossa, fiquei toda desequilibrada.", "Eita, perdi a pose."),
+    "LATERAL": ("Virei de lado.", "Fiquei de ladinho.", "Eita, fiquei de lado."),
+    "EM_PE": ("Meu corpo ficou na vertical.", "Fiquei em pé por um instante.", "Olha só, fiquei em pé."),
+    "INVERTIDA": ("Fiquei de ponta-cabeça.", "Nossa, fiquei de ponta-cabeça.", "Fiquei de ponta-cabeça, bem elegante."),
+    "PROTESTO_LATERAL": ("Fiquei de lado por um tempo.", "Fiquei de ladinho um bom tempo.", "A pose de lado demorou, hein."),
+    "PROTESTO_VERTICAL": ("Fiquei na vertical por um tempo.", "Fiquei em pé um bom tempo.", "Essa pose em pé demorou, hein."),
+    "PROTESTO_INVERTIDA": ("Fiquei de ponta-cabeça por um tempo.", "Fiquei de ponta-cabeça um bom tempo.",
+                          "A pose de ponta-cabeça já rendeu, hein."),
+    "OBSTACULO": ("Havia algo perto na minha frente.", "Opa, tinha algo bem na minha frente.",
+                  "Opa, aquilo ali tava perto demais pro meu gosto."),
+    "BORDA": ("O chão pareceu mais distante.", "Eita, o chão pareceu mais longe.", ""),
+    "BORDA_SEM_RETORNO": ("Não consegui perceber o chão direito.", "Opa, fiquei sem saber onde estava o chão.", ""),
+    "NENHUM": ("O alerta que eu tinha percebido terminou.", "Ufa, aquele susto passou.", ""),
+}
+_DETALHE_INTERNO_CORPORAL = re.compile(
+    r"\b(?=[a-z\d]{8,}\b)(?=[a-z\d]*\d)(?=[a-z\d]*[a-z])[a-z\d]+\b"
+    r"|\b(?:[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})\b"
+    r"|\b(?:imu|sentry|pwm|sensor(?:es)?|telemetria|manuseio|inercial|protocolo|identificador|mediu|medid[oa]s?|"
+    r"registrad[oa]s?)\b",
+    re.IGNORECASE,
+)
+
+
+def fato_publico_da_reacao_corporal(observacao: Mapping[str, Any]) -> str:
+    item = _dados_da_reacao_corporal(observacao)
+    return item[0] if item else ""
+
+
+def fala_corporal_expoe_detalhe_interno(fala: str) -> bool:
+    return bool(_DETALHE_INTERNO_CORPORAL.search(fala))
+
+
+def _dados_da_reacao_corporal(observacao: Mapping[str, Any]) -> tuple[str, str, str] | None:
+    campo = "risco_medido" if observacao.get("tipo_observacao") == "protecao_sensorial" else "fase_manuseio"
+    chave = observacao.get(campo)
+    return _REACOES_CORPORAIS.get(chave) if isinstance(chave, str) else None
+
+
+def compor_reacao_corporal_local(contrato: Mapping[str, Any]) -> str:
+    observacao = contrato.get("observacao_corporal")
+    if not isinstance(observacao, Mapping) or observacao.get("autoriza_execucao") is not False:
+        return ""
+    item = _dados_da_reacao_corporal(observacao)
+    if not item:
+        return ""
+    _, neutra, humor = item
+    opcoes = [neutra]
+    if humor and (contrato.get("direcao_social") or {}).get("permite_humor") is True:
+        opcoes.append(humor)
+    recentes = contrato.get("respostas_recentes_evitar") or ()
+    opcoes = [opcao for opcao in opcoes if opcao not in recentes]
+    return escolher_variacao(opcoes) if opcoes else ""
+
 
 def compor_reacao_evento_local(contrato: Mapping[str, Any]) -> str:
     """Varia a moldura social preservando uma âncora literal inteira.

@@ -304,8 +304,11 @@
       ${setting('Trocar a rede do ventilador','Segure BOOT por 3 segundos e conecte o PC à rede Laylay-Setup da placa. Depois abra o configurador Wi-Fi.',button('Abrir página de configuração','esp32-rede','',s.connected&&!!rele))}
     `);
     sections.push(hardware.firstElementChild);
-    const sourceGroups=['modelo','voz','perfil','interface','hardware'];
-    const groups=[['interface','Interface','Cores e movimento'],['modelo','Modelo','Provedor e inferência'],['voz','Voz','Interação e captura'],['perfil','Perfil','Sua presença'],['hardware','Hardware','Corpo e ventilador']];
+    const mobile=document.createElement('div');
+    mobile.innerHTML=section('Mobile',setting('Conectar o celular','Use a chave móvel nos Ajustes do app LayLay Mobile.',button('Mostrar chave móvel','mobile-pareamento','',s.nativeWindow)));
+    sections.push(mobile.firstElementChild);
+    const sourceGroups=['modelo','voz','perfil','interface','hardware','mobile'];
+    const groups=[['interface','Interface','Cores e movimento'],['modelo','Modelo','Provedor e inferência'],['voz','Voz','Interação e captura'],['perfil','Perfil','Sua presença'],['hardware','Hardware','Corpo e ventilador'],['mobile','Mobile','Vincular celular']];
     sections.forEach((section,index)=>{const id=sourceGroups[index];section.id=`pr-settings-${id}`;section.classList.add('pr-settings-group');section.hidden=ui.settingsGroup!==id;});
     return wrap('DO SEU JEITO','Configurações','Preferências organizadas, sem detalhes escondidos.',`<div class="pr-settings-layout settings-layout"><nav class="pr-settings-nav settings-nav" aria-label="Grupos de configuração">${groups.map(([id,label,description])=>`<button data-tp-action="settings-anchor" data-id="${id}" class="pr-settings-link ${ui.settingsGroup===id?'active':''}" aria-pressed="${ui.settingsGroup===id}" title="${description}"><strong>${label}</strong></button>`).join('')}</nav><div class="pr-settings-body setting-group">${sections.map(section=>section.outerHTML).join('')}</div></div>`);
   };
@@ -396,6 +399,7 @@
     else if(a==='esp32-panel')action('iot_esp32_painel','abrir painel do ESP32',{device:'rele_esp32'});
     else if(a==='esp32-rede')action('iot_esp32_rede','abrir configuração de rede do ventilador',{});
     else if(a==='esp32-usb')action('iot_esp32_usb','configurar Wi-Fi do ventilador pela USB',{});
+    else if(a==='mobile-pareamento')p.request('mobile_pareamento',{});
     else if(a==='corpo-wifi')action('corpo_configurar_rede','abrir configuração de rede do corpo',{});
     else if(a.startsWith('iot-')){
       const d=list(obj(obj(s.dashboard).iot).devices).find(device=>device.name===name);

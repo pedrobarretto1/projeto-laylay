@@ -119,6 +119,9 @@ __pycache__/
 
 # Memória, conversas e preferências pessoais da Laylay
 memoria/
+!/memoria/
+/memoria/*
+!/memoria/corpo_wifi.example.json
 contexto.txt
 contexto-*.txt
 teste.md
@@ -160,3 +163,16 @@ dados/voz_pessoal/
 # Executáveis locais baixados para o runtime (preservar a licença).
 /runtime_llm/cpu/
 /runtime_llm/vulkan/
+
+# Arquivos locais desta rodada de desenvolvimento e backup
+/LayLay-Mobile-Neon.zip
+/artifacts/rosto_oled/antes_*/
+/artifacts/rosto_oled/backup_*/
+/artifacts/rosto_oled/rota_v3_recuperacao_*/
+/artifacts/rosto_oled/rota_diagnostico*.jsonl
+/artifacts/esp32_sandbox_20261127_182116/
+/artifacts/rosto_oled/motores/bancada_partida_170_20261127T213502Z.json
+/artifacts/rosto_oled/motores/bancada_partida_170_20261127T213532Z.json
+/artifacts/rosto_oled/motores/bancada_partida_170_20261127T213559Z.json
+/artifacts/rosto_oled/motores/bancada_partida_170_20261127T214741Z.json
+/artifacts/rosto_oled/motores/bancada_partida_170_20261127T214955Z.json

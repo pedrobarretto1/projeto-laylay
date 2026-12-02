@@ -10,6 +10,62 @@
 constexpr uint16_t LIMITE_BORDA_MM = 130, LIMITE_OBSTACULO_MM = 100;
 constexpr uint16_t LIMITE_LIBERACAO_FRONTAL_MM = 120, GANHO_BUSCA_FRONTAL_MM = 15;
 constexpr uint16_t ESPACO_SAIDA_DECIDIDA_MM = 220;
+// Varredura em movimento. Uma rodada continua tem prazo finito e
+// nao repete marcha a re sem sensor traseiro.
+constexpr uint16_t BUSCA_VARREDURA_MS=1950, BUSCA_PRIMEIRAS_AMOSTRAS_MS=260;
+constexpr uint16_t BUSCA_REAVALIAR_MS=700;
+#include "busca_adaptativa.h"
+#include "busca_emocional.h"
+bool lerYawBusca(uint32_t agora,float &yaw);
+uint8_t setoresBloqueadosBusca[12]={};
+uint32_t memoriaBuscaEm=0;
+unsigned rodadasBusca=0;
+uint16_t setoresVistosRodada=0;
+float yawInicioBusca=0;
+EstrategiaBusca estrategiaBusca{42,650,1};
+bool yawBuscaValido=false;
+PerfilBuscaEmocional perfilParede=perfilBuscaEmocional(0);
+int emocaoParede=0,nivelParede=1;
+unsigned limiteRodadasBusca(){return perfilParede.rodadas;}
+bool buscaEsgotada=false;
+uint32_t ultimaAmostraDescanso=0, descansoDesde=0;
+unsigned amostrasSaidaDescanso=0;
+uint32_t semEcoDescansoDesde=0;
+unsigned amostrasSemEcoDescanso=0;
+int sinalYawMotorBusca=0;
+int sinalYawRodada=0;
+float ultimoProgressoBusca=0;
+void reiniciarMemoriaBusca() {
+  for(auto &v:setoresBloqueadosBusca)v=0;
+  rodadasBusca=0; memoriaBuscaEm=0; setoresVistosRodada=0; yawBuscaValido=false;
+  sinalYawRodada=0; ultimoProgressoBusca=0;
+}
+void registrarSetorBusca(float yaw,uint32_t agora) {
+  const int setor=setorBusca(int(remainderf(yaw,360.f)));
+  const uint16_t bit=uint16_t(1u<<setor);
+  if (!(setoresVistosRodada&bit)) {
+    setoresVistosRodada|=bit;
+    if(setoresBloqueadosBusca[setor]<4)++setoresBloqueadosBusca[setor];
+  }
+  memoriaBuscaEm=agora;
+}
+void iniciarEstrategiaBusca(uint32_t agora,int ladoAnterior) {
+  // Expirar a memoria angular nao restaura a paciencia do episodio.
+  if(!memoriaBuscaEm || uint32_t(agora-memoriaBuscaEm)>12000) {
+    for(auto &v:setoresBloqueadosBusca)v=0;
+    setoresVistosRodada=0;
+  }
+  float yaw=0;
+  yawBuscaValido=lerYawBusca(agora,yaw);
+  if(!yawBuscaValido) {reiniciarMemoriaBusca();return;}
+  yawInicioBusca=yaw;
+  setoresVistosRodada=0;
+  sinalYawRodada=0; ultimoProgressoBusca=0;
+  estrategiaBusca=escolherBusca(rodadasBusca,int(remainderf(yaw,360.f)),ladoAnterior,
+      setoresBloqueadosBusca,sinalYawMotorBusca?sinalYawMotorBusca:-1);
+  ++rodadasBusca; memoriaBuscaEm=agora;
+}
+static_assert(250+100+BUSCA_VARREDURA_MS+400<3000,"Rodada dentro do limite do reflexo");
 uint32_t incidenteProtecao = 0, motorOrigemProtecao = 0, inicioProtecao = 0;
 uint32_t inicioFaseProtecao = 0, medoAteProtecao = 0, ultimaAmostraProtecao = 0;
 uint8_t amostrasSegurasProtecao = 0;
@@ -59,13 +115,25 @@ bool frenteEstreitaParaBusca(uint32_t agora) {
       && distancias[0].mm<=LIMITE_LIBERACAO_FRONTAL_MM;
 }
 void faseNovaProtecao(const char *fase, uint32_t agora) {
-  pararMotor(); faseProtecao = fase; inicioFaseProtecao = agora;
+  pararMotorMotivo(fase); faseProtecao = fase; inicioFaseProtecao = agora;
 }
 void terminarProtecao(const char *fase, uint32_t agora) {
   faseNovaProtecao(fase, agora); medoAteProtecao = agora + 2200;
 }
+void entrarDescansoBusca(uint32_t agora) {
+  buscaEsgotada=true;
+  descansoDesde=agora;
+  ultimaAmostraDescanso=distancias[0].medidaEm;
+  amostrasSaidaDescanso=amostrasSemEcoDescanso=0;
+  semEcoDescansoDesde=0;
+  travaProtecao=true;
+  terminarProtecao("FRUSTRADA",agora);
+}
 void cancelarProtecaoCorporal() {
   vigiaProtecao = false;
+  // STOP continua cortando tudo. Apenas outro SENTRY autorizado e
+  // correlacionado pode conceder nova busca apos esta interrupcao.
+  novaConcessaoVigiaPendente=true;
   if (reflexoProtecaoAtivo() || travaProtecao || !strcmp(faseProtecao,"ESPERA_BUSCA")) terminarProtecao("CANCELADA", millis());
 }
 void suspenderVigiaProtecao(uint32_t agora) {
@@ -94,11 +162,13 @@ void sinalAlertaProtecao(uint32_t agora, int tipo) {
 ReacaoFrontal reacaoFrontal = ReacaoFrontal::Neutra;
 ReacaoFrontal expressaoFrontal() { return reacaoFrontal; }
 float olharEsperaFrontal(uint32_t agora) {
+  if (buscaEsgotada && !strcmp(faseProtecao,"FRUSTRADA"))
+    return uint32_t(agora-descansoDesde)%2400<1200 ? -7.f : 7.f;
+  if (!strcmp(causaProtecao,"OBSTACULO") && !strcmp(faseProtecao,"BUSCANDO"))
+    return sentidoGiroFrontal*5.0f;
   if (!vigiaProtecao || strcmp(faseProtecao,"ESPERA_BUSCA")
       || reacaoFrontal!=ReacaoFrontal::Impaciente) return 0;
-  const uint32_t espera = agora - inicioFaseProtecao;
-  // Fica de olho no obstáculo, depois olha para onde faria a nova tentativa.
-  return espera<2400 ? 0.0f : -ladoBuscaFrontal*5.0f;
+  return uint32_t(agora-inicioFaseProtecao)<350 ? 0.0f : -ladoBuscaFrontal*5.0f;
 }
 uint32_t frenteDesde = 0, frenteAte = 0, frenteMedidaAnterior = 0;
 uint16_t frenteDistanciaAnterior = 0;
@@ -149,35 +219,56 @@ void atualizarAlertaProtecao(uint32_t agora) {
   bool nova = classe != classeAlertaProtecao;
   const bool frenteEmEspera = classe==0 && !strcmp(faseProtecao,"ESPERA_BUSCA")
       && frenteEstreitaParaBusca(agora);
-  atualizarReacaoFrontal(agora,classe==3 || frenteEmEspera,classe==0 || classe==3);
+  const bool procurandoParede = !strcmp(causaProtecao,"OBSTACULO")
+      && (!strcmp(faseProtecao,"BUSCANDO") || !strcmp(faseProtecao,"CONFERINDO"));
+  atualizarReacaoFrontal(agora,classe==3 || frenteEmEspera || procurandoParede,classe==0 || classe==3);
+  // Irritacao visual cresce durante a busca, mesmo com ecos intermitentes.
+  if (procurandoParede && (rodadasBusca>=3 || buscaFrontalRepetida || uint32_t(agora-inicioProtecao)>=1250))
+    reacaoFrontal=ReacaoFrontal::Impaciente;
+  if ((classe==3 || frenteEmEspera || procurandoParede)
+      && !buscaEsgotada && reacaoFrontal!=ReacaoFrontal::Surpresa) {
+    const int e=(!strcmp(causaProtecao,"OBSTACULO") && (reflexoProtecaoAtivo() || frenteEmEspera))?emocaoParede:emocao;
+    if(e==3 || e==4) reacaoFrontal=ReacaoFrontal::Impaciente;
+    else if(e==1 || e==2 || e==6 || e==7 || e==8) {
+      if(!procurandoParede || rodadasBusca<2) reacaoFrontal=ReacaoFrontal::Neutra;
+    }
+  }
+  if (buscaEsgotada && !strcmp(faseProtecao,"FRUSTRADA") && (classe==0 || classe==3))
+    reacaoFrontal=ReacaoFrontal::Frustrada;
   if (nova) { classeAlertaProtecao = classe; inicioAlertaProtecao = agora; }
   reacaoAlertaProtecao = classe == 1 && (uint32_t(agora-inicioAlertaProtecao)>=900
       || !strcmp(faseProtecao,"BLOQUEADA")) ? 2 : classe;
   if (!classe && reflexoProtecaoAtivo()) reacaoAlertaProtecao = !strcmp(causaProtecao,"OBSTACULO") ? 3 : 1;
-  if (frenteEmEspera && reacaoFrontal==ReacaoFrontal::Impaciente) reacaoAlertaProtecao=3;
+  if ((frenteEmEspera && reacaoFrontal==ReacaoFrontal::Impaciente) ||
+      reacaoFrontal==ReacaoFrontal::Frustrada) reacaoAlertaProtecao=3;
   // Expressão não concede tração. Um bip inicial e depois respiros de8s.
   if (!motorEmUso() && !reflexoProtecaoAtivo() && classe
-      && (nova || uint32_t(agora-ultimoSomAlertaProtecao)>=8000))
-    sinalAlertaProtecao(agora,classe==3 ? 11 : reacaoAlertaProtecao==2 ? 10 : 9);
+      && (!buscaEsgotada && (nova || uint32_t(agora-ultimoSomAlertaProtecao)>=8000)))
+    sinalAlertaProtecao(agora,classe==3 ? perfilBuscaEmocional(emocao).somInicial : reacaoAlertaProtecao==2 ? 10 : 9);
 }
 bool aplicarReflexoProtecao(int e, int d, uint32_t agora) {
   e = ajustarPwmMotor(e); d = ajustarPwmMotor(d);
   if (!motorPendente && !motorAtivo) {
     // Cada troca de sentido passa por ponte cortada e wake de pelo menos 1ms.
-    pararMotor(); digitalWrite(PINO_NSLEEP, HIGH);
-    inicioWakeMicros = micros(); motorPendente = true;
+    pararMotor(); iniciarTracao(true);
   }
-  if (uint32_t(micros() - inicioWakeMicros) < 1000) return true;
-  if (!escreverPwmMotores(e, d)) {
+  if (!aplicarTracaoMotor(e,d)) {
     motoresProntos = false; terminarProtecao("FALHA_PWM", agora); return false;
   }
-  pwmEsquerdo = e; pwmDireito = d; motorPendente = false; motorAtivo = true;
+  if (motorAtivo) { pwmEsquerdo=e; pwmDireito=d; }
   return true;
 }
 void iniciarProtecao(const char *causa, uint32_t seq, uint32_t agora) {
-  pararMotor(); sequenciaMotor = seq; motorOrigemProtecao = seq;
+  pararMotorMotivo(causa); sequenciaMotor = seq; motorOrigemProtecao = seq;
   if (!strcmp(causa,"OBSTACULO")) {
-    buscaFrontalRepetida = !strcmp(faseProtecao,"ESPERA_BUSCA") && !strcmp(causaProtecao,"OBSTACULO");
+    buscaFrontalRepetida = !strcmp(causaProtecao,"OBSTACULO")
+        && (!strcmp(faseProtecao,"ESPERA_BUSCA") || !strcmp(faseProtecao,"CANCELADA") ||
+            !strcmp(faseProtecao,"BLOQUEADA"));
+    if(!buscaFrontalRepetida || !rodadasBusca) {
+      reiniciarMemoriaBusca();
+      emocaoParede=emocao; nivelParede=nivel;
+      perfilParede=perfilBuscaEmocional(emocaoParede);
+    }
     ladoBuscaFrontal = -ladoBuscaFrontal;
   }
   ++incidenteProtecao; causaProtecao = causa; inicioProtecao = agora;
@@ -194,7 +285,7 @@ void iniciarProtecao(const char *causa, uint32_t seq, uint32_t agora) {
       (unsigned long)incidenteProtecao, causa);
   // Alarme após o corte; borda assusta, parede irrita.
   atualizarAlertaProtecao(agora);
-  sinalAlertaProtecao(agora,!strcmp(causa,"OBSTACULO") ? 11 : 9);
+  sinalAlertaProtecao(agora,!strcmp(causa,"OBSTACULO") ? perfilParede.somInicial : 9);
 }
 const LeitorDistancia &referenciaProtecao() { return distancias[LAYLAY_SENSOR_BORDA ? 1 : 0]; }
 bool superficieProtecaoConfirmada() { return !LAYLAY_SENSOR_BORDA || distancias[1].mm<=120; }
@@ -214,7 +305,7 @@ bool contarSeguraProtecao(uint32_t agora, bool histerese) {
 bool admitirMovimentoProtegido(uint32_t seq) {
   const char *risco = riscoProtecao(millis());
   bool reflexoAtivo = reflexoProtecaoAtivo();
-  if (!reflexoAtivo && !strcmp(risco, "NENHUM") && !travaProtecao) return true;
+  if (!buscaEsgotada && !reflexoAtivo && !strcmp(risco, "NENHUM") && !travaProtecao) return true;
   if (!reflexoAtivo && !travaProtecao) iniciarProtecao(risco, seq, millis());
   else {
     // A proteção já possui os PWM. Recusa correlacionada distingue essa
@@ -228,13 +319,63 @@ bool admitirMovimentoProtegido(uint32_t seq) {
 bool atualizarProtecaoCorporal(uint32_t agora) {
   atualizarAlertaProtecao(agora);
   if (vigiaProtecao && uint32_t(agora-ultimoVigiaProtecao)>=ttlVigiaProtecao) vigiaProtecao=false;
+  if (buscaEsgotada) {
+    // Sem retorno consistente pode indicar objeto removido, nao distancia
+    // livre. So libera a espera; a marcha cautelosa normal exige novo MOTOR
+    // autorizado, IMU estavel, vigia e protecao frontal ativa.
+    if (motorEmUso()) pararMotorMotivo("DESCANSO_BUSCA");
+    travaProtecao=true;
+    if (!conectado || !vigiaProtecao || uint32_t(agora-ultimoPacote)>=ttl
+        || !motoresProntos || !telaInicializada) {
+      amostrasSaidaDescanso=amostrasSemEcoDescanso=0;
+      semEcoDescansoDesde=0; return true;
+    }
+    if (strcmp(faseProtecao,"FRUSTRADA")) {
+      faseNovaProtecao("FRUSTRADA",agora);
+      ultimaAmostraDescanso=distancias[0].medidaEm;
+      amostrasSaidaDescanso=amostrasSemEcoDescanso=0;
+      semEcoDescansoDesde=0;
+    }
+    const bool passagemMedida=!strcmp(riscoProtecao(agora),"NENHUM")
+        && !strcmp(estadoDistancia(distancias[0],agora),"VALIDA")
+        && uint32_t(agora-distancias[0].medidaEm)<=150
+        && distancias[0].mm>ESPACO_SAIDA_DECIDIDA_MM && superficieProtecaoConfirmada();
+    const bool semEcoRecente=!strcmp(riscoProtecao(agora),"NENHUM")
+        && !strcmp(estadoDistancia(distancias[0],agora),"INVALIDA")
+        && (distancias[0].status==2 || distancias[0].status==4)
+        && uint32_t(agora-distancias[0].medidaEm)<=150 && superficieProtecaoConfirmada();
+    if (!passagemMedida) amostrasSaidaDescanso=0;
+    if (!semEcoRecente) {amostrasSemEcoDescanso=0; semEcoDescansoDesde=0;}
+    if (ultimaAmostraDescanso!=distancias[0].medidaEm) {
+      ultimaAmostraDescanso=distancias[0].medidaEm;
+      if(passagemMedida && amostrasSaidaDescanso<3)++amostrasSaidaDescanso;
+      if(semEcoRecente) {
+        if(!amostrasSemEcoDescanso)semEcoDescansoDesde=agora;
+        if(amostrasSemEcoDescanso<12)++amostrasSemEcoDescanso;
+      }
+    }
+    const bool ecoAusenteEstavel=amostrasSemEcoDescanso>=12 &&
+        uint32_t(agora-semEcoDescansoDesde)>=1500;
+    if((amostrasSaidaDescanso>=3 || ecoAusenteEstavel) && uint32_t(agora-descansoDesde)>=1200) {
+      buscaEsgotada=false;
+      reiniciarMemoriaBusca();
+      travaProtecao=false;
+      faseNovaProtecao("CONCLUIDA",agora);
+      reacaoFrontal=passagemMedida?ReacaoFrontal::Aliviada:ReacaoFrontal::Neutra;
+      frentePresente=false; frenteAte=agora+1200;
+      amostrasSaidaDescanso=amostrasSemEcoDescanso=0;
+      semEcoDescansoDesde=0;
+    }
+    return true;
+  }
   if (!reflexoProtecaoAtivo()) {
     // A trava pertence ao episódio: não exigir frente livre para reconhecer
     // uma parede nova após a borda desaparecer. Isto não libera avanço.
     bool trocarParaParede=travaProtecao && !strcmp(faseProtecao,"BLOQUEADA")
         && (strcmp(causaProtecao,"OBSTACULO") || buscaInterrompidaPorBorda);
-    bool repetirBusca=!strcmp(faseProtecao,"ESPERA_BUSCA")
-        && uint32_t(agora-inicioFaseProtecao)>=4000;
+    bool repetirBusca=(!strcmp(faseProtecao,"ESPERA_BUSCA") ||
+        (!strcmp(faseProtecao,"BLOQUEADA") && !strcmp(causaProtecao,"OBSTACULO")))
+        && uint32_t(agora-inicioFaseProtecao)>=perfilParede.pausaRepeticao;
     const char *risco = riscoProtecao(agora);
     // Uma busca já iniciada usa o mesmo limiar para sair da espera e para
     // liberar a trava. Entre os dois limiares só cabe reavaliar, sem avançar.
@@ -248,7 +389,22 @@ bool atualizarProtecaoCorporal(uint32_t agora) {
     }
     else if (ultimaTrocaRiscoProtecao!=referenciaProtecao().medidaEm) {
       ultimaTrocaRiscoProtecao=referenciaProtecao().medidaEm;
-      if (++amostrasTrocaRiscoProtecao>=3) { iniciarProtecao("OBSTACULO",0,agora); return true; }
+      if (++amostrasTrocaRiscoProtecao>=3) {
+        if (repetirBusca && !strcmp(causaProtecao,"OBSTACULO")) {
+          // Mesma parede: muda a direcao da varredura sem repetir o recuo.
+          if(rodadasBusca>=limiteRodadasBusca()) {
+            entrarDescansoBusca(agora); return true;
+          }
+          iniciarProtecao("OBSTACULO",0,agora);
+          iniciarEstrategiaBusca(agora,sentidoGiroFrontal);
+          sentidoGiroFrontal=estrategiaBusca.lado;
+          tentativasBuscaProtecao=uint8_t(min(6u,rodadasBusca));
+          frenteAntesGiro=distancias[0].mm;
+          ultimaFrenteProtecao=ultimaAmostraProtecao=distancias[0].medidaEm;
+          faseNovaProtecao("BUSCANDO",agora);
+        } else iniciarProtecao("OBSTACULO",0,agora);
+        return true;
+      }
     }
     if (travaProtecao && contarSeguraProtecao(agora, true)) {
       travaProtecao = false; faseProtecao = "PRONTA";
@@ -256,7 +412,7 @@ bool atualizarProtecaoCorporal(uint32_t agora) {
     // Busca esgotada/suspensa só recomeça pela admissão acima: concessão,
     // descanso e três leituras inferiores novas. STOP/falha não são apagados.
     if (motorEmUso() && conectado && uint32_t(agora - ultimoPacote) < ttl
-        && uint32_t(agora - inicioMotor) < duracaoMotor) {
+        && !prazoMotorVencido(agora)) {
       const char *risco = riscoProtecao(agora);
       if (strcmp(risco, "NENHUM")) { iniciarProtecao(risco, sequenciaMotor, agora); return true; }
     }
@@ -281,6 +437,7 @@ bool atualizarProtecaoCorporal(uint32_t agora) {
   // Falha do barramento durante uma manobra também corta a ponte.
   const char *f = estadoDistancia(distancias[0], agora), *b = estadoDistancia(distancias[1], agora);
   if ((strcmp(f,"VALIDA") && strcmp(f,"INVALIDA"))
+      || (!strcmp(f,"INVALIDA") && distancias[0].status!=2 && distancias[0].status!=4)
       || (LAYLAY_SENSOR_BORDA && ((strcmp(b,"VALIDA") && strcmp(b,"INVALIDA"))
           || uint32_t(agora - distancias[1].medidaEm) > 75))
       || uint32_t(agora - distancias[0].medidaEm) > 150) {
@@ -311,27 +468,62 @@ bool atualizarProtecaoCorporal(uint32_t agora) {
     if (idade>=120) faseNovaProtecao("ESPERA_MEDROSA",agora);
     else aplicarReflexoProtecao(-110,-110,agora);
   } else if (!strcmp(faseProtecao,"PAUSA")) {
-    if (idade >= 100) {
+    if (idade >= (parede ? perfilParede.pausaInicial : 100)) {
       faseNovaProtecao(parede ? "BUSCANDO" : "GIRANDO", agora);
       tentativasBuscaProtecao = parede ? 1 : 0;
       if (parede) {
-        sentidoGiroFrontal = ladoBuscaFrontal;
+        iniciarEstrategiaBusca(agora,sentidoGiroFrontal ? sentidoGiroFrontal : -ladoBuscaFrontal);
+        sentidoGiroFrontal=estrategiaBusca.lado;
+        tentativasBuscaProtecao=uint8_t(min(6u,rodadasBusca));
         frenteAntesGiro = !strcmp(f,"VALIDA") ? distancias[0].mm : 0;
-        sinalAlertaProtecao(agora,12);
+        sinalAlertaProtecao(agora,perfilParede.somBusca);
       }
       amostrasSegurasProtecao=0; ultimaFrenteProtecao=distancias[0].medidaEm;
       ultimaAmostraProtecao=referenciaProtecao().medidaEm;
     }
   } else if (!strcmp(faseProtecao,"BUSCANDO")) {
-    const uint16_t passagem[] = {160,240,400,320};
-    const uint16_t novaPassagem[] = {240,220,460,320};
-    const auto *tempos = buscaFrontalRepetida ? novaPassagem : passagem;
-    if (idade >= tempos[tentativasBuscaProtecao-1]) {
-      faseNovaProtecao("CONFERINDO",agora); amostrasSegurasProtecao=0;
-      amostrasMelhoraFrontal=0;
-      ultimaFrenteProtecao=distancias[0].medidaEm; ultimaAmostraProtecao=referenciaProtecao().medidaEm;
+    // A leitura frontal roda junto da varredura, sem cortar nSLEEP
+    // entre amostras. Tres amostras novas e validas liberam a saida.
+    float yaw=0;
+    if (!yawBuscaValido || !lerYawBusca(agora,yaw)) {
+      reiniciarMemoriaBusca(); terminarProtecao("BLOQUEADA",agora); return true;
+    }
+    const float delta=yaw-yawInicioBusca;
+    // Descobre o sinal real da montagem a partir de deslocamento observado.
+    // A IMU mede amplitude relativa, nunca prova translacao ou espaco livre.
+    if(!sinalYawRodada && fabsf(delta)>=12.f) {
+      sinalYawRodada=delta>0?1:-1;
+      sinalYawMotorBusca=sinalYawRodada*sentidoGiroFrontal;
+    }
+    const float progresso=sinalYawRodada?delta*sinalYawRodada:fabsf(delta);
+    if(progresso>ultimoProgressoBusca)ultimoProgressoBusca=progresso;
+    // Imobilidade ou retorno inesperado: nao insiste contra uma pessoa.
+    if ((sinalYawRodada && ultimoProgressoBusca-progresso>18.f)
+        || (idade>=850 && progresso<3.f)) {
+      if(rodadasBusca>=limiteRodadasBusca()) entrarDescansoBusca(agora);
+      else terminarProtecao("ESPERA_BUSCA",agora);
+      return true;
+    }
+    if (distancias[0].medidaEm!=ultimaFrenteProtecao &&
+        !strcmp(f,"VALIDA") && distancias[0].mm<=LIMITE_LIBERACAO_FRONTAL_MM)
+      registrarSetorBusca(yaw,agora);
+    if (idade>=BUSCA_PRIMEIRAS_AMOSTRAS_MS && progresso>=22.f &&
+        distancias[0].medidaEm!=ultimaFrenteProtecao) {
+      ultimaFrenteProtecao=distancias[0].medidaEm;
+      if (!strcmp(f,"VALIDA")) contarSeguraProtecao(agora,true);
+      else amostrasSegurasProtecao=0;
+    }
+    if (amostrasSegurasProtecao>=3) {
+      // Inversao de uma roda: corte e wake obrigatorios antes de seguir.
+      faseNovaProtecao("SEGUINDO",agora);
+    } else if (progresso>=estrategiaBusca.graus-3.f || idade>=estrategiaBusca.prazo) {
+      if(rodadasBusca>=limiteRodadasBusca()) {
+        entrarDescansoBusca(agora);
+        sinalAlertaProtecao(agora,11);
+      } else terminarProtecao("ESPERA_BUSCA",agora);
     } else {
-      aplicarReflexoProtecao(170*sentidoGiroFrontal,-170*sentidoGiroFrontal,agora);
+      const int pwm=pwmBuscaEmocional(perfilParede,nivelParede,rodadasBusca);
+      aplicarReflexoProtecao(pwm*sentidoGiroFrontal,-pwm*sentidoGiroFrontal,agora);
     }
   } else if (!strcmp(faseProtecao,"CONFERINDO")) {
     // Não reutilizar leituras da orientação anterior nem avançar pelo relógio.
@@ -347,13 +539,13 @@ bool atualizarProtecaoCorporal(uint32_t agora) {
     }
     if (amostrasSegurasProtecao>=3) faseNovaProtecao("SEGUINDO",agora);
     else if (idade>=160) {
-      if (tentativasBuscaProtecao>=4) terminarProtecao("ESPERA_BUSCA",agora);
+      if (tentativasBuscaProtecao>=limiteRodadasBusca()) entrarDescansoBusca(agora);
       else {
         // Só insiste no primeiro sentido se houver ganho nas novas leituras.
         if (tentativasBuscaProtecao!=1 || amostrasMelhoraFrontal<2)
           sentidoGiroFrontal = -ladoBuscaFrontal;
         ++tentativasBuscaProtecao; faseNovaProtecao("BUSCANDO",agora);
-        sinalAlertaProtecao(agora,12);
+        sinalAlertaProtecao(agora,perfilParede.somBusca);
         amostrasSegurasProtecao=0;
       }
     }
@@ -376,15 +568,26 @@ bool atualizarProtecaoCorporal(uint32_t agora) {
       // houver espaço frontal medido. O piso de partida continua no driver.
       const bool saidaDecidida = parede && tentativasBuscaProtecao > 1
           && distancias[0].mm >= ESPACO_SAIDA_DECIDIDA_MM;
-      const uint16_t duracao = saidaDecidida ? 650 : 400;
-      const int pwm = saidaDecidida ? 170 + int(min(idade,uint32_t(240)))*45/240 : 120;
-      if (idade >= duracao) terminarProtecao("CONCLUIDA",agora);
+      const uint16_t duracao = 400;
+      // A frente deve continuar medida e livre; o perfil nao muda limiares.
+      const int tetoSaida=emocaoParede==2||emocaoParede==6?175:
+          emocaoParede==3?205:emocaoParede==1||emocaoParede==4?200:190;
+      const int pwm = saidaDecidida ? 170 + int(min(idade,uint32_t(240)))*(tetoSaida-170)/240 : 120;
+      if (idade >= duracao) {
+        terminarProtecao("CONCLUIDA",agora);
+        if(parede) {
+          reiniciarMemoriaBusca();
+          reacaoFrontal=ReacaoFrontal::Aliviada; frenteAte=agora+900; frentePresente=false;
+          sinalAlertaProtecao(agora,0);
+        }
+      }
       else aplicarReflexoProtecao(pwm,pwm,agora);
     }
   }
   return true;
 }
 #else
+void reiniciarMemoriaBusca() {}
 bool reflexoProtecaoAtivo() { return false; }
 bool atualizarProtecaoCorporal(uint32_t) { return false; }
 bool admitirMovimentoProtegido(uint32_t) { return true; }
@@ -407,6 +610,7 @@ void processarVigiaProtecao(const char *entrada) {
 #if LAYLAY_PROTECAO_CORPORAL
   if (strcmp(sessaoVigiaProtecao,sessao)) {
     strcpy(sessaoVigiaProtecao,sessao); sequenciaVigiaProtecao=0;
+    reiniciarMemoriaBusca();
     novaConcessaoVigiaPendente=true;
   }
   if (seq<=sequenciaVigiaProtecao) { responderLinha("ERROR 1 VIGIA_REPLAY"); return; }
@@ -415,10 +619,17 @@ void processarVigiaProtecao(const char *entrada) {
   if (vigiaProtecao && novaConcessaoVigiaPendente) {
     // A manobra da sessão antiga terminou; somente esta concessão NOVA pode
     // admitir outro episódio. Heartbeats da mesma sessão não repetem recuos.
-    pararMotor(); faseProtecao="PRONTA"; travaProtecao=false;
-    amostrasSegurasProtecao=amostrasTrocaRiscoProtecao=0;
-    tentativasBuscaProtecao=recuosMedrososProtecao=0;
-    novaConcessaoVigiaPendente=false;
+    if (!manuseioBloqueiaMotor(millis()) && !motorEmUso() && !reflexoProtecaoAtivo()) {
+      pararMotor();
+      const bool mesmaParede = travaProtecao && !strcmp(causaProtecao,"OBSTACULO")
+          && (!strcmp(riscoProtecao(millis()),"OBSTACULO") || frenteEstreitaParaBusca(millis()));
+      faseProtecao=buscaEsgotada?"FRUSTRADA":mesmaParede?"ESPERA_BUSCA":"PRONTA";
+      travaProtecao=buscaEsgotada||mesmaParede;
+      inicioFaseProtecao=millis();
+      amostrasSegurasProtecao=amostrasTrocaRiscoProtecao=0;
+      tentativasBuscaProtecao=recuosMedrososProtecao=0;
+      novaConcessaoVigiaPendente=false;
+    }
   }
   if (!vigiaProtecao) suspenderVigiaProtecao(millis());
   responder("SENTRYACK 1 %s %lu %lu\n",sessao,(unsigned long)seq,(unsigned long)ativo);

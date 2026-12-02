@@ -59,7 +59,7 @@ class ApresentacaoLaylayV1(QObject):
         lay.addLayout(textos, 1)
         lay.addWidget(self.criar_controles(self.ilha, incluir_atual=False))
         self.pilha.addWidget(self.ilha)
-        self.ilha.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.ilha.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.ilha.customContextMenuRequested.connect(self._menu_ilha)
         for widget in (janela.topbar, self.ilha, self.rotulo_titulo, self.rotulo_estado):
             widget.installEventFilter(self)
@@ -111,10 +111,10 @@ class ApresentacaoLaylayV1(QObject):
         # existia, sem produzir outra janela ou interromper worker/microfone.
         flags = self._flags_completa
         if modo != "completa":
-            flags = flags | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+            flags = flags | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
         if janela.windowFlags() != flags:
             janela.setWindowFlags(flags)
-        janela.setWindowState(Qt.WindowNoState)
+        janela.setWindowState(Qt.WindowState.WindowNoState)
         janela.setProperty("presentationMode", modo)
         self.pilha.setCurrentWidget(self.ilha if modo == "ilha" else self.superficie_completa)
         if modo == "completa":
@@ -137,12 +137,12 @@ class ApresentacaoLaylayV1(QObject):
         janela._aplicar_responsividade()
         self._sincronizar_botoes()
         if estava_visivel:
-            if modo == "completa" and self._estado_completo & Qt.WindowMaximized:
+            if modo == "completa" and self._estado_completo & Qt.WindowState.WindowMaximized:
                 janela.showMaximized()
             else:
                 janela.show()
             if modo != "ilha" and foco is not None and foco.isVisible():
-                foco.setFocus(Qt.OtherFocusReason)
+                foco.setFocus(Qt.FocusReason.OtherFocusReason)
         janela._ajustar_grid_home()
 
     def _geometria_limitada(self, desejada: QRect) -> QRect:
@@ -196,18 +196,18 @@ class ApresentacaoLaylayV1(QObject):
     def eventFilter(self, objeto, evento) -> bool:  # noqa: N802
         if self.modo == "completa":
             return super().eventFilter(objeto, evento)
-        if evento.type() == QEvent.MouseButtonDblClick and evento.button() == Qt.LeftButton:
+        if evento.type() == QEvent.Type.MouseButtonDblClick and evento.button() == Qt.MouseButton.LeftButton:
             self.definir_modo("painel" if self.modo == "ilha" else "completa")
             return True
-        if evento.type() == QEvent.MouseButtonPress and evento.button() == Qt.LeftButton:
+        if evento.type() == QEvent.Type.MouseButtonPress and evento.button() == Qt.MouseButton.LeftButton:
             handle = self.janela.windowHandle()
             if handle is not None and handle.startSystemMove():
                 return True
             self._arrasto = evento.globalPosition().toPoint() - self.janela.pos()
-        elif evento.type() == QEvent.MouseMove and self._arrasto is not None and evento.buttons() & Qt.LeftButton:
+        elif evento.type() == QEvent.Type.MouseMove and self._arrasto is not None and evento.buttons() & Qt.MouseButton.LeftButton:
             self.janela.move(evento.globalPosition().toPoint() - self._arrasto)
             return True
-        elif evento.type() == QEvent.MouseButtonRelease:
+        elif evento.type() == QEvent.Type.MouseButtonRelease:
             self._arrasto = None
         return super().eventFilter(objeto, evento)
 

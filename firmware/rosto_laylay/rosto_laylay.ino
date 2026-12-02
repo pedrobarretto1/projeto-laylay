@@ -81,8 +81,109 @@ uint32_t sequenciaParada = 0;
 uint32_t sequenciaMotor = 0, inicioMotor = 0, duracaoMotor = 0;
 uint32_t inicioWakeMicros = 0;
 int pwmEsquerdo = 0, pwmDireito = 0;
+// MOTOR 3: diagnostico de bancada, opt-in, um unico prazo absoluto.
+#ifndef LAYLAY_TESTE_PARTIDA_ESCALONADA
+#define LAYLAY_TESTE_PARTIDA_ESCALONADA 0
+#endif
+static_assert(!LAYLAY_TESTE_PARTIDA_ESCALONADA || LAYLAY_HABILITAR_MOTORES_BANCADA == 1,
+              "Partida escalonada exige bancada");
+constexpr uint32_t ATRASO_PARTIDA_TESTE_MS = 200;
 int versaoMotor = 1;
 bool ackMotorEmitido = false;
+// Rota viva: um único movimento finito, sem desligar a ponte entre curvas.
+constexpr uint32_t ROTA_VIVA_MAX_MS = 5000;
+constexpr uint32_t ROTA_VIVA_SEM_RETORNO_MS = 1400;
+// MOTOR5: concessao renovavel, nunca autorizacao eletrica permanente.
+// O prazo independe de FACE: somente RKEEP correlacionado renova a tracao.
+constexpr uint32_t ROTA_LEASE_MS = 2000;
+uint32_t rotaRenovadaEm = 0, rotaRenovacaoSeq = 0;
+constexpr bool leaseVencida(uint32_t agora, uint32_t renovada) {
+  return uint32_t(agora - renovada) >= ROTA_LEASE_MS;
+}
+static_assert(!leaseVencida(1999,0) && leaseVencida(2000,0), "Prazo do watchdog");
+static_assert(!leaseVencida(100,0xffffff00u), "Watchdog suporta overflow");
+bool prazoMotorVencido(uint32_t agora) {
+  return versaoMotor == 5 ? leaseVencida(agora, rotaRenovadaEm)
+                         : uint32_t(agora - inicioMotor) >= duracaoMotor;
+}
+uint32_t rotaSemRetornoDesde = 0;
+bool rotaSemRetorno = false;
+bool rotaFrenteMedida(uint32_t agora);
+int rotaDistanciaFrontal(uint32_t agora);
+// Perfil explicito do control_display: direita 1/2, esquerda 3/4.
+// Direita positiva no GPIO2, esquerda positiva no GPIO3.
+// O perfil antigo permanece disponivel para outras montagens.
+#ifndef LAYLAY_MAPA_CONTROL_DISPLAY
+#define LAYLAY_MAPA_CONTROL_DISPLAY 0
+#endif
+bool rotaVivaDisponivel();
+bool rotaVivaFrenteVigente(uint32_t agora);
+// Cada plano alterna microacoes de locomocao sem parar a ponte.
+#include "rota_emocional.h"
+int rotaEmocaoAtiva=-1;
+uint32_t rotaEmocaoDesde=0;
+PoseRotaCuriosa rotaPoseAnterior{190,190}, rotaPoseTransicao{190,190};
+uint32_t ultimoResmungoRota=0;
+bool resmungouRota=false;
+void pwmRotaViva(uint32_t idade, int &e, int &d) {
+  if (!ackMotorEmitido) return; // O MACK ainda confirma o PWM solicitado.
+  const uint32_t ciclo = versaoMotor == 5 ? idade / duracaoMotor : 0;
+  const unsigned estilo = (sequenciaMotor + ciclo) % 4;
+  const bool ladoInicial = pwmEsquerdo < pwmDireito ||
+      (pwmEsquerdo == pwmDireito && (sequenciaMotor & 1));
+  const bool espelhar = ladoInicial ^ bool(ciclo & 1);
+  const int distancia = rotaDistanciaFrontal(millis());
+  int baseE = pwmEsquerdo, baseD = pwmDireito;
+  if (ciclo) {
+    const auto anterior = poseRotaCuriosa((estilo+3)%4, !espelhar,
+        duracaoMotor-1, duracaoMotor, baseE, baseD, distancia);
+    baseE = anterior.e; baseD = anterior.d;
+  }
+  const auto pose = poseRotaCuriosa(estilo, espelhar,
+      versaoMotor == 5 ? idade % duracaoMotor : idade,
+      duracaoMotor, baseE, baseD, distancia);
+  // Apenas a marcha renovavel ganha personalidade. O reflexo de parede,
+  // polaridade, vigilancia da IMU, lease e comandos manuais nao mudam.
+  if (versaoMotor == 5) {
+    const bool mudou=rotaEmocaoAtiva!=emocao;
+    if(mudou) {
+      rotaPoseTransicao=rotaPoseAnterior;
+      rotaEmocaoDesde=idade;
+      rotaEmocaoAtiva=emocao;
+    }
+    const uint32_t idadeEmo=idade-rotaEmocaoDesde;
+    const uint32_t fase=emocao==0 ? idade%duracaoMotor :
+        emocao==8 ? min(idadeEmo,duracaoMotor-1) : idadeEmo%duracaoMotor;
+    const unsigned estiloEmo=emocao==0 ? estilo : (sequenciaMotor+idadeEmo/duracaoMotor)%4;
+    auto expressiva=poseRotaEmocional(emocao,nivel,estiloEmo,espelhar,fase,duracaoMotor,distancia);
+    // Interpolate positive commands on emotion changes; deliberate full stops
+    // are preserved, and the sensor caps apply even during a transition.
+    if(idadeEmo<400 && expressiva.e && expressiva.d && rotaPoseTransicao.e && rotaPoseTransicao.d
+        && (emocao!=0 || rotaEmocaoDesde>10)) {
+      const unsigned f=rampaS(idadeEmo*1000/400);
+      expressiva=limitarRotaEmocional({rotaMisturar(rotaPoseTransicao.e,expressiva.e,f),
+                                      rotaMisturar(rotaPoseTransicao.d,expressiva.d,f)},distancia);
+    }
+    rotaPoseAnterior=expressiva;
+    e=expressiva.e; d=expressiva.d;
+  } else { e = pose.e; d = pose.d; }
+}
+// Telemetria apenas de GPIO/PWM, sem inferir corrente, torque ou rotacao.
+struct TracaMotor {
+  uint32_t seq=0, inicioUs=0, ultimoUs=0, esqUs=0, dirUs=0, escritas=0, totalUs=0;
+  int e=0,d=0;
+  char motivo[32]="NENHUM";
+};
+TracaMotor tracaAtual, tracasUltimas[2];
+bool tracaEmCurso=false, tracaReflexo=false;
+const char *motivoCorteMotor="OUTRO";
+void acumularTracaMotor(uint32_t agora) {
+  if (!tracaEmCurso) return;
+  uint32_t delta=agora-tracaAtual.ultimoUs;
+  if (tracaAtual.e) tracaAtual.esqUs+=delta;
+  if (tracaAtual.d) tracaAtual.dirUs+=delta;
+  tracaAtual.ultimoUs=agora;
+}
 void cancelarGiroMedido();
 void confirmarPwmGiro();
 bool atualizarGiroMedido(uint32_t agora);
@@ -95,13 +196,17 @@ float olharManuseio();
 float olharVerticalManuseio();
 float pesoOlharManuseio();
 int expressaoManuseio();
+int emocaoManuseioVisual();
+float recuperacaoManuseioVisual(uint32_t agora);
+#include "manuseio_emocional.h"
 bool atualizarProtecaoCorporal(uint32_t agora);
 bool admitirMovimentoProtegido(uint32_t seq);
 bool reflexoProtecaoAtivo();
 void cancelarProtecaoCorporal();
+void reiniciarMemoriaBusca();
 bool medoProtecaoCorporal(uint32_t agora);
 int expressaoProtecaoCorporal(uint32_t agora);
-enum class ReacaoFrontal { Neutra, Curiosa, Surpresa, Impaciente, Aliviada };
+enum class ReacaoFrontal { Neutra, Curiosa, Surpresa, Impaciente, Aliviada, Frustrada };
 ReacaoFrontal expressaoFrontal();
 float olharEsperaFrontal(uint32_t agora);
 void atualizarSensoresDistancia(uint32_t agora);
@@ -132,6 +237,14 @@ void pararMotor() {
   cancelarGiroMedido();
   // Primeiro corta a ponte; falha de PWM nunca impede desligar nSLEEP.
   digitalWrite(PINO_NSLEEP, LOW);
+  if (tracaEmCurso) {
+    uint32_t agora=micros();
+    acumularTracaMotor(agora);
+    tracaAtual.totalUs=agora-tracaAtual.inicioUs;
+    snprintf(tracaAtual.motivo,sizeof(tracaAtual.motivo),"%s",motivoCorteMotor);
+    tracasUltimas[tracaReflexo?1:0]=tracaAtual;
+    tracaEmCurso=false;
+  }
   for (int i = 0; i < 4; ++i) {
     if (pinosMotorProntos[i] && !ledcWrite(PINOS_MOTOR[i], 0)) {
       ledcDetach(PINOS_MOTOR[i]); pinosMotorProntos[i] = false; motoresProntos = false;
@@ -141,6 +254,19 @@ void pararMotor() {
   motorPendente = motorAtivo = false; pwmEsquerdo = pwmDireito = 0;
 }
 
+void pararMotorMotivo(const char *motivo) {
+  motivoCorteMotor=motivo;
+  pararMotor();
+  motivoCorteMotor="OUTRO";
+}
+void iniciarTracao(bool reflexo) {
+  tracaAtual=TracaMotor{};
+  tracaAtual.seq=sequenciaMotor;
+  tracaAtual.inicioUs=tracaAtual.ultimoUs=micros();
+  tracaEmCurso=true; tracaReflexo=reflexo;
+  digitalWrite(PINO_NSLEEP,HIGH);
+  inicioWakeMicros=micros(); motorPendente=true;
+}
 bool decimalSemSinal(const char *texto, uint32_t &valor) {
   if (!*texto) return false;
   valor = 0;
@@ -155,8 +281,28 @@ bool decimalSemSinal(const char *texto, uint32_t &valor) {
 
 bool escreverPwmMotores(int esquerdo, int direito) {
   esquerdo = ajustarPwmMotor(esquerdo); direito = ajustarPwmMotor(direito);
-  int duties[4] = {max(0, esquerdo), max(0, -esquerdo), max(0, direito), max(0, -direito)};
+  // Converte o sentido lógico do chassi apenas na escrita elétrica.
+  const int eFio = esquerdo * LAYLAY_POLARIDADE_MOTOR_ESQUERDO;
+  const int dFio = direito * LAYLAY_POLARIDADE_MOTOR_DIREITO;
+#if LAYLAY_MAPA_CONTROL_DISPLAY
+  int duties[4] = {max(0, -dFio), max(0, dFio), max(0, eFio), max(0, -eFio)};
+#else
+  int duties[4] = {max(0, eFio), max(0, -eFio), max(0, dFio), max(0, -dFio)};
+#endif
   for (int i = 0; i < 4; ++i) if (!ledcWrite(PINOS_MOTOR[i], duties[i])) return false;
+  if (tracaEmCurso) {
+    acumularTracaMotor(micros());
+    tracaAtual.e=esquerdo; tracaAtual.d=direito; ++tracaAtual.escritas;
+  }
+  return true;
+}
+// Mesmo wake e mesma aplicacao de PWM para reflexo e comando voluntario.
+// Os chamadores conservam seus prazos, prioridades e guardas originais.
+bool aplicarTracaoMotor(int e,int d) {
+  if (!motorPendente && !motorAtivo) return false;
+  if (uint32_t(micros()-inicioWakeMicros)<1000) return true;
+  if (!escreverPwmMotores(e,d)) return false;
+  motorPendente=false; motorAtivo=true;
   return true;
 }
 
@@ -168,23 +314,27 @@ bool decimalPwm(const char *texto, int &valor) {
 }
 
 void atualizarMotor(uint32_t agora) {
-  if (manuseioBloqueiaMotor(agora)) { interromperMotorPorManuseio(); return; }
+  if (manuseioBloqueiaMotor(agora)) {
+    interromperMotorPorManuseio();
+    reiniciarMemoriaBusca();
+    if (reflexoProtecaoAtivo()) cancelarProtecaoCorporal();
+    return;
+  }
   if (atualizarGiroMedido(agora)) return;
   if (atualizarProtecaoCorporal(agora)) return;
   if (!motorPendente && !motorAtivo) return;
   // FACE mantém rosto apenas. Nunca renova o prazo absoluto do motor.
-  if (!conectado || agora - ultimoPacote >= ttl || agora - inicioMotor >= duracaoMotor) {
-    pararMotor(); return;
+  if (!conectado || agora - ultimoPacote >= ttl || prazoMotorVencido(agora)) {
+    pararMotorMotivo(!conectado || agora-ultimoPacote>=ttl ? "SESSAO_TTL" : versaoMotor==5 ? "ROTA_LEASE" : "PRAZO"); return;
   }
   if (!telaInicializada || !telaPresente()) {
     invalidarSessaoPor(motivoFalhaTela()); return;
   }
   agora = millis(); // Sondagem I2C também pode consumir a janela do pulso.
-  if (agora - ultimoPacote >= ttl || agora - inicioMotor >= duracaoMotor) { pararMotor(); return; }
-  if (motorPendente && uint32_t(micros() - inicioWakeMicros) >= 1000) {
-    motorPendente = false; motorAtivo = true;
+  if (agora - ultimoPacote >= ttl || prazoMotorVencido(agora)) {
+    pararMotorMotivo(agora-ultimoPacote>=ttl ? "SESSAO_TTL" : versaoMotor==5 ? "ROTA_LEASE" : "PRAZO"); return;
   }
-  if (motorAtivo) {
+  if (motorAtivo || (motorPendente && uint32_t(micros()-inicioWakeMicros)>=1000)) {
     float fator = 1;
     if (versaoMotor == 2) {
       uint32_t idade = agora - inicioMotor;
@@ -195,12 +345,29 @@ void atualizarMotor(uint32_t agora) {
       fator = .45f + .55f * fase * fase * (3 - 2 * fase);
     }
     int e = lroundf(pwmEsquerdo * fator), d = lroundf(pwmDireito * fator);
-    if (!escreverPwmMotores(e, d)) {
-      pararMotor(); motoresProntos = false; responderLinha("ERROR 1 MOTOR_PWM_INDISPONIVEL"); return;
+    if (versaoMotor == 4 || versaoMotor == 5) {
+      if (!rotaVivaFrenteVigente(agora)) { pararMotorMotivo("ROTA_SENSOR"); return; }
+      if (rotaFrenteMedida(agora)) {
+        rotaSemRetorno = false;
+      } else {
+        if (!rotaSemRetorno) { rotaSemRetorno = true; rotaSemRetornoDesde = agora; }
+        if (versaoMotor != 5 && uint32_t(agora - rotaSemRetornoDesde) >= ROTA_VIVA_SEM_RETORNO_MS) {
+          pararMotorMotivo("ROTA_SEM_RETORNO"); return;
+        }
+      }
+      pwmRotaViva(agora - inicioMotor, e, d);
+    }
+    const bool aguardandoSegundoMotor = versaoMotor == 3
+        && uint32_t(agora - inicioMotor) < ATRASO_PARTIDA_TESTE_MS;
+    if (aguardandoSegundoMotor) d = 0;
+    if (!aplicarTracaoMotor(e, d)) {
+      pararMotorMotivo("FALHA_PWM"); motoresProntos = false; responderLinha("ERROR 1 MOTOR_PWM_INDISPONIVEL"); return;
     }
     agora = millis();
-    if (agora - ultimoPacote >= ttl || agora - inicioMotor >= duracaoMotor) { pararMotor(); return; }
-    if (!ackMotorEmitido && fator == 1) {
+    if (agora - ultimoPacote >= ttl || prazoMotorVencido(agora)) {
+      pararMotorMotivo(agora-ultimoPacote>=ttl ? "SESSAO_TTL" : versaoMotor==5 ? "ROTA_LEASE" : "PRAZO"); return;
+    }
+    if (!ackMotorEmitido && fator == 1 && !aguardandoSegundoMotor) {
       ackMotorEmitido = true; // Confirma o alvo somente quando aplicado nos GPIOs.
       responder("MACK %d %s %lu %d %d %lu\n", versaoMotor, sessao, (unsigned long)sequenciaMotor,
                   pwmEsquerdo, pwmDireito, (unsigned long)duracaoMotor);
@@ -241,7 +408,7 @@ void invalidarSessaoPor(const char *motivo) {
   cancelarProtecaoCorporal();
   limparExpressao();
   pararSomExpressivo();
-  pararMotor(); limparAtividade(); painelHack = 0; limparGlitch();
+  pararMotorMotivo(motivo); limparAtividade(); painelHack = 0; limparGlitch();
   conectado = false; demonstracao = false; ackPendente = false;
   emocao = 0; nivel = 1; falando = false;
   sessao[0] = 0; // Reativação sempre começa por handshake e novo FACE.
@@ -339,7 +506,9 @@ void processarMotor(const char *entrada) {
   }
   while (*cursor && isspace(static_cast<unsigned char>(*cursor))) ++cursor;
   uint32_t seq, tempo; int esquerdo, direito;
-  if (*cursor || strcmp(campos[0], "MOTOR") || (strcmp(campos[1], "1") && strcmp(campos[1], "2"))
+  if (*cursor || strcmp(campos[0], "MOTOR") || (strcmp(campos[1], "1") && strcmp(campos[1], "2")
+          && (!LAYLAY_TESTE_PARTIDA_ESCALONADA || strcmp(campos[1], "3"))
+          && strcmp(campos[1], "4") && strcmp(campos[1], "5"))
       || !sessaoValida(campos[2]) || !decimalSemSinal(campos[3], seq) || !seq
       || !decimalPwm(campos[4], esquerdo) || !decimalPwm(campos[5], direito)
       || !decimalSemSinal(campos[6], tempo) || tempo < 50 || tempo > LAYLAY_LIMITE_MOTOR_TESTE_MS) {
@@ -347,7 +516,19 @@ void processarMotor(const char *entrada) {
   }
   // Zero é desenergização, inclusive quando a correlação será rejeitada abaixo.
   bool parada = esquerdo == 0 && direito == 0;
-  if (parada) { cancelarProtecaoCorporal(); pararMotor(); }
+  // Somente o pulso de diagnostico fixo; nunca ampliar a autorizacao normal.
+  if (!strcmp(campos[1], "3") && !parada && (esquerdo != 200 || direito != 200 || tempo != 500)) {
+    responderLinha("ERROR 1 MOTOR_INVALIDO"); return;
+  }
+  if ((!strcmp(campos[1], "4") || !strcmp(campos[1], "5")) && !parada &&
+      (!rotaVivaDisponivel() || esquerdo < 170 || direito < 170 ||
+       esquerdo > 200 || direito > 200 || tempo < 350 || tempo > ROTA_VIVA_MAX_MS ||
+       !rotaVivaFrenteVigente(millis()) ||
+       (!strcmp(campos[1], "4") && tempo > ROTA_VIVA_SEM_RETORNO_MS && !rotaFrenteMedida(millis())) ||
+       (!strcmp(campos[1], "5") && tempo != ROTA_VIVA_MAX_MS))) {
+    responderLinha("ERROR 1 ROTA_INVALIDA"); return;
+  }
+  if (parada) { cancelarProtecaoCorporal(); pararMotorMotivo("MOTOR_ZERO"); }
   uint32_t agora = millis();
   if (!conectado || !sessao[0] || strcmp(campos[2], sessao) || seq <= sequenciaMotor
       || agora - ultimoPacote >= ttl || !telaInicializada || !motoresProntos) {
@@ -370,20 +551,48 @@ void processarMotor(const char *entrada) {
   if (!parada && !admitirMotorManuseio(seq)) return;
   if (!parada && !admitirMovimentoProtegido(seq)) return;
   sequenciaMotor = seq; inicioMotor = agora; duracaoMotor = tempo;
-  versaoMotor = campos[1][0] == '2' ? 2 : 1; ackMotorEmitido = false;
+  versaoMotor = campos[1][0] - '0'; ackMotorEmitido = false;
+  rotaEmocaoAtiva=-1; rotaEmocaoDesde=0;
+  rotaPoseAnterior=rotaPoseTransicao={esquerdo,direito};
+  rotaSemRetorno = false;
+  rotaRenovadaEm = agora; rotaRenovacaoSeq = 0;
   pwmEsquerdo = esquerdo; pwmDireito = direito;
   if (parada) {
     responder("MACK %d %s %lu 0 0 %lu\n", versaoMotor, sessao, (unsigned long)sequenciaMotor, (unsigned long)tempo);
   } else {
     // As entradas ainda estão zeradas. Wake de 1 ms acontece pelo loop.
-    digitalWrite(PINO_NSLEEP, HIGH); inicioWakeMicros = micros(); motorPendente = true;
+    iniciarTracao(false);
   }
+}
+
+void processarRenovacaoRota(const char *entrada) {
+  char pacote[96], *c[5]; uint32_t seq, renovacao;
+  if (!separarCampos(entrada,pacote,sizeof(pacote),c,5) ||
+      strcmp(c[0],"RKEEP") || strcmp(c[1],"1") || !sessaoValida(c[2]) ||
+      !conectado || strcmp(c[2],sessao) || !decimalSemSinal(c[3],seq) ||
+      seq != sequenciaMotor || !decimalSemSinal(c[4],renovacao) ||
+      !renovacao || renovacao<=rotaRenovacaoSeq || versaoMotor!=5) {
+    responderLinha("ERROR 1 RKEEP_INVALIDA"); return;
+  }
+  const uint32_t agora=millis();
+  if (motorAtivo && !reflexoProtecaoAtivo() && prazoMotorVencido(agora))
+    pararMotorMotivo("ROTA_LEASE");
+  if (!motorAtivo || reflexoProtecaoAtivo() || !ackMotorEmitido ||
+      uint32_t(agora-ultimoPacote)>=ttl || !telaInicializada ||
+      !motoresProntos || manuseioBloqueiaMotor(agora) || !rotaVivaFrenteVigente(agora)) {
+    const auto &t=tracasUltimas[0];
+    const char *motivo = t.seq==seq ? t.motivo : "ROTA_GUARDA";
+    responder("RSTOP 1 %s %lu %s\n",sessao,(unsigned long)seq,motivo);
+    return; // jamais rearma ou altera o PWM aqui
+  }
+  rotaRenovacaoSeq=renovacao; rotaRenovadaEm=agora;
+  responder("RACK 1 %s %lu %lu\n",sessao,(unsigned long)seq,(unsigned long)renovacao);
 }
 
 void processarParada(const char *entrada) {
   // A desenergização nunca depende da validade/correlação do pedido.
   cancelarProtecaoCorporal();
-  pararMotor();
+  pararMotorMotivo("STOP");
   if (!strcmp(entrada, "STOP")) { responderLinha("STOPPED 1"); return; }
   char pacote[128]; char *campos[4]; uint32_t seq;
   if (!separarCampos(entrada, pacote, sizeof(pacote), campos, 4)
@@ -577,7 +786,8 @@ void renderizar(uint32_t agora) {
   bool pavorLocal = reacaoLocal==2, alertaLocal = reacaoLocal==4;
   const int reacaoManuseio = dormindo ? 0 : expressaoManuseio();
   const auto frontal = !dormindo && !reacaoManuseio && !medoLocal && !alertaLocal ? expressaoFrontal() : ReacaoFrontal::Neutra;
-  const bool irritacaoLocal = frontal == ReacaoFrontal::Impaciente;
+  const bool frustracaoLocal = frontal == ReacaoFrontal::Frustrada;
+  const bool irritacaoLocal = frontal == ReacaoFrontal::Impaciente || frustracaoLocal;
   if (faseExpressao == 1 || faseExpressao == 3) {
     switch (estiloExpressao) {
       case 1: alegriaDetalhe = 1; ruborDetalhe = .8f; brilhoDetalhe = 1;
@@ -610,6 +820,13 @@ void renderizar(uint32_t agora) {
   }
   if (expressaoAtiva && !dormindo) alvoOlhar = faseExpressao == 3 ? 0
       : ladoExpressao * (estiloExpressao == 6 ? 3.5f : 5.5f);
+  // Observacao movel: o rosto acompanha a direcao efetiva da rota.
+  // Nunca sobrepoe medo, protecao, sono ou manuseio.
+  if (!dormindo && motorAtivo && (versaoMotor == 4 || versaoMotor == 5) && !reflexoProtecaoAtivo() &&
+      !irritacaoLocal && pesoOlharManuseio() < .1f) {
+    const int diferencial = tracaAtual.e - tracaAtual.d;
+    alvoOlhar = diferencial > 4 ? 5.0f : diferencial < -4 ? -5.0f : olharAlvo * .7f;
+  }
   if (!dormindo) alvoOlhar = misturar(alvoOlhar,olharManuseio(),pesoOlharManuseio());
   olhar = aproximar(olhar, alvoOlhar, dt, pesoOlharManuseio()>.5f?.12f:.24f);
   if (!dormindo && ativo > .98f && int32_t(agora - proximaPiscada) >= 0 && inicioPiscada == 0) {
@@ -639,13 +856,29 @@ void renderizar(uint32_t agora) {
     if(reacaoManuseio==7) {alturaAlvo=33;larguraDetalhe=-8;assimetriaDetalhe=-2;}
     if(reacaoManuseio==8) {alturaAlvo=37;larguraDetalhe=-10;tristezaDetalhe=.9f;assimetriaDetalhe=-5;}
     if(reacaoManuseio==9) {alturaAlvo=17;larguraDetalhe=3;inclinacaoDetalhe=9;assimetriaDetalhe=-5;}
+    // Blend measured posture with the emotion at the start of handling.
+    const int emoM=emocaoManuseioVisual();
+    const auto p=perfilManuseio(emoM);
+    const bool protesto=reacaoManuseio==3||reacaoManuseio==9;
+    const float pesoM=(reacaoManuseio==1||reacaoManuseio==8)?0.f:
+      reacaoManuseio==4?1.f-recuperacaoManuseioVisual(agora):protesto?.8f:.65f;
+    alturaAlvo=misturar(alturaAlvo,p.altura,pesoM);
+    inclinacaoDetalhe=misturar(inclinacaoDetalhe,p.inclinacao,pesoM);
+    assimetriaDetalhe=misturar(assimetriaDetalhe,p.assimetria,pesoM);
+    if(protesto && (emoM==3||emoM==4)){
+      alturaAlvo-=2.f;inclinacaoDetalhe+=2.f;
+      verticalDetalhe+=1.5f*sinf(agora*.025f);
+    }
+    if(emoM==1 && !protesto)alegriaDetalhe=.9f;
+    if(emoM==2)tristezaDetalhe=1.f;
+    if(emoM==6)ruborDetalhe=1.f;
     detalhe=1;brilhoDetalhe=.8f;
   }
   if (medoLocal) { alturaAlvo = 32; larguraDetalhe = -6; detalhe = 1; tristezaDetalhe = .7f; }
   if (pavorLocal) { alturaAlvo=34; larguraDetalhe=-8; detalhe=1; tristezaDetalhe=1; }
   if (frontal == ReacaoFrontal::Surpresa) { alturaAlvo=37; larguraDetalhe=-7; brilhoDetalhe=1; detalhe=1; }
   if (frontal == ReacaoFrontal::Curiosa) { alturaAlvo=29; larguraDetalhe=-2; assimetriaDetalhe=4; brilhoDetalhe=.55f; detalhe=1; }
-  if (irritacaoLocal) { alturaAlvo=19; larguraDetalhe=2; detalhe=1; }
+  if (irritacaoLocal) { alturaAlvo=frustracaoLocal?15:19; larguraDetalhe=frustracaoLocal?5:2; detalhe=1; }
   if (frontal == ReacaoFrontal::Aliviada) { alturaAlvo=24; alegriaDetalhe=.8f; detalhe=1; }
   if (alertaLocal && !reacaoManuseio) { alturaAlvo=29; larguraDetalhe=-2; assimetriaDetalhe=2; brilhoDetalhe=.5f; detalhe=1; }
   alturaAlvo += detalhe * (faseExpressao == 0 ? -3 : faseExpressao == 3 ? 2 : faseExpressao == 2 ? -1.5f : 0);
@@ -658,7 +891,7 @@ void renderizar(uint32_t agora) {
   float palpebraAlvo = medoLocal ? -4 : irritacaoLocal ? 8 : misturar(inclinacaoBase,
       inclinacaoDetalhe, detalhe * ((faseExpressao == 1 || faseExpressao == 3)
       && estiloExpressao >= 2 && estiloExpressao <= 7));
-  if(reacaoManuseio==3 || reacaoManuseio==4 || reacaoManuseio==6 || reacaoManuseio==9) palpebraAlvo=inclinacaoDetalhe;
+  if(reacaoManuseio) palpebraAlvo=inclinacaoDetalhe;
   inclinacaoPalpebra = aproximar(inclinacaoPalpebra,palpebraAlvo,dt,0.24f);
   float alegriaAlvo = medoLocal || irritacaoLocal ? 0 : max(emocao == 1 ? 1.0f : 0.0f, alegriaDetalhe * detalhe);
   olhosAlegres = aproximar(olhosAlegres, alegriaAlvo, dt, 0.24f);
@@ -670,7 +903,7 @@ void renderizar(uint32_t agora) {
   }
   velocidadeBalanco = aproximar(velocidadeBalanco, dormindo ? velocidadeSono : emocao == 1 ? 3.3f : 1.65f, dt, dormindo ? 1.6f : .35f);
   amplitudeBalanco = aproximar(amplitudeBalanco, dormindo ? amplitudeSono : emocao == 1 ? 2.6f : 1.1f + nivel * 0.18f, dt, dormindo ? 1.6f : .35f);
-  amplitudeTremor = aproximar(amplitudeTremor, pavorLocal ? 1.5f : medoLocal ? .65f : irritacaoLocal ? .25f : !dormindo && (emocao == 3 || emocao == 4) ? (nivel - 1) * 0.35f : 0, dt, 0.3f);
+  amplitudeTremor = aproximar(amplitudeTremor, pavorLocal ? 1.5f : medoLocal ? .65f : irritacaoLocal ? .25f : reacaoManuseio==9 && (emocaoManuseioVisual()==3||emocaoManuseioVisual()==4)?1.2f : !dormindo && (emocao == 3 || emocao == 4) ? (nivel - 1) * 0.35f : 0, dt, 0.3f);
   faseBalanco = fmodf(faseBalanco + dt * velocidadeBalanco, 6.283185f);
   faseTremor = fmodf(faseTremor + dt * 18, 6.283185f);
   faseLagrima = fmodf(faseLagrima + dt * 0.45f, 1.0f);
@@ -762,10 +995,77 @@ bool sessaoValida(const char *s) {
 #include "som_expressivo.h"
 #include "sensores_distancia.h"
 #include "protecao_corporal.h"
+// Brief original sounds reuse the existing single-owner sound channel.
+// No note queues, no motor permission, no vocalization over safety reflex.
+void vocalizarRotaEmocional(uint32_t agora) {
+  if(!motorAtivo || versaoMotor!=5 || !ackMotorEmitido || !conectado ||
+     reflexoProtecaoAtivo() || falando || somExpressivoAtivo || bipInicioAtivo ||
+     uint32_t(agora-inicioMotor)<900 || uint32_t(agora-ultimoPacote)>=ttl ||
+     prazoMotorVencido(agora) || !rotaVivaFrenteVigente(agora) ||
+     (resmungouRota && uint32_t(agora-ultimoResmungoRota)<8000) ||
+     (somJaTocou && uint32_t(agora-ultimoInicioSom)<1500)) return;
+  int tipo=-1;
+  switch(rotaEmocaoAtiva) {
+    case 1: tipo=3;break;
+    case 2: tipo=4;break;
+    case 3: tipo=11;break;
+    case 4: tipo=5;break;
+    case 5: tipo=7;break;
+    case 6: tipo=6;break;
+    case 7: tipo=12;break;
+    case 8: tipo=0;break;
+  }
+  if(tipo<0)return;
+  tipoSomExpressivo=tipo; indiceNotaSom=0; ++ocorrenciaSomAlerta;
+  ultimoInicioSom=inicioNotaSom=ultimoResmungoRota=agora;
+  somExpressivoAtivo=somJaTocou=resmungouRota=true;
+  aplicarNotaSom();
+}
 #include "imu_corporal.h"
+bool lerYawBusca(uint32_t agora,float &yaw) {
+#if LAYLAY_IMU
+  if (!imu.recente(agora) || !imu.calibrada || fabsf(imu.gz)>480.f || !isfinite(imu.yaw))return false;
+  yaw=imu.yaw; return true;
+#else
+  (void)agora;(void)yaw;return false;
+#endif
+}
 #include "giro_medido.h"
 #include "recuperacao_perifericos.h"
 #include "transporte_ble.h"
+bool rotaVivaDisponivel() {
+  return LAYLAY_PROTECAO_CORPORAL && LAYLAY_IMU && motoresProntos &&
+         LAYLAY_LIMITE_MOTOR_TESTE_MS >= ROTA_VIVA_MAX_MS &&
+         LAYLAY_PWM_MINIMO_MOTOR <= 200 && LAYLAY_PWM_MAXIMO_MOTOR >= 200;
+}
+bool rotaFrenteMedida(uint32_t agora) {
+#if LAYLAY_PROTECAO_CORPORAL
+  return !strcmp(estadoDistancia(distancias[0], agora), "VALIDA") &&
+         distancias[0].mm > LIMITE_OBSTACULO_MM &&
+         uint32_t(agora - distancias[0].medidaEm) <= 150;
+#else
+  (void)agora; return false;
+#endif
+}
+int rotaDistanciaFrontal(uint32_t agora) {
+#if LAYLAY_PROTECAO_CORPORAL
+  return rotaFrenteMedida(agora) ? int(distancias[0].mm) : -1;
+#else
+  (void)agora; return -1;
+#endif
+}
+bool rotaVivaFrenteVigente(uint32_t agora) {
+#if LAYLAY_PROTECAO_CORPORAL
+  const char *f = estadoDistancia(distancias[0], agora);
+  if (strcmp(riscoProtecao(agora), "NENHUM") ||
+      uint32_t(agora - distancias[0].medidaEm) > 150) return false;
+  return !strcmp(f, "VALIDA") ||
+         (!strcmp(f, "INVALIDA") &&
+          (distancias[0].status == 2 || distancias[0].status == 4));
+#else
+  (void)agora; return false;
+#endif
+}
 
 void processarLinha(const char *entrada, OrigemControle origem) {
   EscopoOrigem escopo(origem);
@@ -812,6 +1112,19 @@ void processarLinha(const char *entrada, OrigemControle origem) {
   if (!strncmp(entrada, "ECAPS", 5)) {
     processarCapacidade(entrada, "ECAPS", "OLHOS2"); return;
   }
+  if (!strncmp(entrada, "RCCAPS", 6)) {
+    processarCapacidade(entrada, "RCCAPS", rotaVivaDisponivel() ? "CONTINUA1" : "CONTINUA0"); return;
+  }
+  if (!strncmp(entrada, "RKEEP ", 6)) { processarRenovacaoRota(entrada); return; }
+  if (!strncmp(entrada, "RVCAPS", 6)) {
+    processarCapacidade(entrada, "RVCAPS", rotaVivaDisponivel() ? "CURIOSA1" : "CURIOSA0"); return;
+  }
+  if (!strncmp(entrada, "RLCAPS", 6)) {
+    processarCapacidade(entrada, "RLCAPS", rotaVivaDisponivel() ? "LONGAROTA1" : "LONGAROTA0"); return;
+  }
+  if (!strncmp(entrada, "ROCAPS", 6)) {
+    processarCapacidade(entrada, "ROCAPS", rotaVivaDisponivel() ? "ROTA1" : "ROTA0"); return;
+  }
   if (!strncmp(entrada, "RCAPS", 5)) {
     processarCapacidade(entrada, "RCAPS", motoresProntos ? "RAMPA1" : "RAMPA0"); return;
   }
@@ -821,6 +1134,21 @@ void processarLinha(const char *entrada, OrigemControle origem) {
   }
   if (!strncmp(entrada, "SENCAPS", 7)) {
     processarCapacidade(entrada, "SENCAPS", "ENVIO1"); return;
+  }
+  if (!strncmp(entrada, "MTRACE ", 7)) {
+    char pacote[64],*c[3];
+    if (!separarCampos(entrada,pacote,sizeof(pacote),c,3) || strcmp(c[1],"1")
+        || !conectado || !sessaoValida(c[2]) || strcmp(c[2],sessao)
+        || origemEmProcessamento!=donoControle) {
+      responderLinha("ERROR 1 MTRACE_INVALIDA"); return;
+    }
+    for (int i=0;i<2;++i) {
+      const auto &t=tracasUltimas[i];
+      responder("MTRACE 1 %s %s %lu %lu %lu %lu %lu %d %d %s\n",sessao,
+        i?"REFLEXO":"VOLUNTARIO",(unsigned long)t.seq,(unsigned long)t.totalUs,
+        (unsigned long)t.esqUs,(unsigned long)t.dirUs,(unsigned long)t.escritas,t.e,t.d,t.motivo);
+    }
+    return;
   }
   if (!strncmp(entrada, "MOTOR", 5)) { processarMotor(entrada); return; }
   if (!strncmp(entrada, "ACTIVITY", 8)) { processarAtividade(entrada); return; }
@@ -1023,6 +1351,7 @@ void loop() {
   atualizarRecuperacaoPerifericos(agora);
   agora=millis(); // A revalidação I2C pode ter consumido tempo.
   atualizarMotor(agora);
+  vocalizarRotaEmocional(millis());
   atualizarImuCorporal(millis());
   atualizarReacaoManuseio(millis());
   atualizarSensoresDistancia(millis());

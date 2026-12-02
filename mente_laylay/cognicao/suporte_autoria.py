@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 import hashlib
 import json
 import re
-from typing import Any, TYPE_CHECKING
+from typing import Any, Mapping, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from mente_laylay.integracao.registro_conversa_llm import PacotePrompt
@@ -101,6 +101,24 @@ def montar_autoria_revisada(
             hashlib.sha256(str(resposta_principal).encode('utf-8')).hexdigest(), fala, partes)
     except ValueError:
         return None
+
+
+def preservar_prefixo_autoral(
+    principal: str, fala: str, suporte: SuporteAutoriaProposto | None,
+) -> AutoriaRevisadaProposta | None:
+    """Mantém apenas proposições inteiras, ligadas à mesma emissão do host."""
+    if suporte is None or not suporte.fala_original.startswith(fala + " "):
+        return None
+    declaracao = suporte.declaracao.como_dict()
+    if (set(declaracao) != {"estado", "motivos", "proposicoes", "cobertura_textual"}
+            or declaracao["estado"] != "revisao_semantica_pendente" or not declaracao["cobertura_textual"]):
+        return None
+    proposicoes = [p for p in declaracao["proposicoes"] if p["intervalo"][1] <= len(fala)]
+    if not proposicoes or proposicoes[-1]["intervalo"][1] != len(fala):
+        return None
+    parte = SuporteAutoriaProposto(suporte.turno_id, suporte.texto_usuario, fala,
+                                 SnapshotComandoIA({**declaracao, "proposicoes": proposicoes}))
+    return montar_autoria_revisada(principal, fala, (parte,))
 
 
 def capturar_suporte_autoria(
@@ -269,6 +287,7 @@ def segmentar_realizacao_autoral(fala: str) -> tuple[str, ...]:
 
 def exigir_suporte_no_pacote_autoral(
     pacote: PacotePrompt, *, referencias_disponiveis: tuple[str, ...] = (),
+    plano_autoria: Mapping[str, Any] | None = None,
 ) -> PacotePrompt:
     """Negocia declaração obrigatória; não valida implicação ou autoridade.
 
@@ -433,6 +452,20 @@ def exigir_suporte_no_pacote_autoral(
         "não prova de verdade ou implicação. Não declare verificação nem autorização. "
         "Preserve todas as outras restrições do turno e o schema do transporte. Não emita marcadores ou Markdown."
     )
+    contrato_fala = (plano_autoria or {}).get("contrato_fala") or {}
+    roteiro_fala = contrato_fala.get("roteiro_concreto") or {}
+    if (not realizacoes and not referencias_disponiveis
+            and contrato_fala.get("origem") == "mente_unica"
+            and contrato_fala.get("autoriza_execucao") is False
+            and roteiro_fala.get("estrategia") == "resposta_direta"
+            and not contrato_fala.get("permite_metafora")
+            and 0 < int(contrato_fala.get("max_frases") or 0) <= 3):
+        instrucao += (
+            "\nPara a conversa deste turno, entregue só a resposta ao ponto atual, "
+            "normalmente em uma ou duas frases. Comece pela escolha ou contribuição concreta "
+            "e encerre quando ela estiver clara. A capacidade do formato não é meta de tamanho. "
+            "Só retome do histórico o detalhe que a mensagem atual exigir."
+        )
     if realizacoes and max(map(len, sequencias)) > 1:
         instrucao += (
             "\nA realização do owner ocupa várias unidades literais de transporte. "

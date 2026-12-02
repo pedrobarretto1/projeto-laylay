@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable
+from typing import Any, Dict, Iterable, TypedDict
 
 from mente_laylay.iot.contratos import DispositivoIoT, ResultadoIoT
 from mente_laylay.iot.protocolos.base import ProtocoloIoT
 from mente_laylay.iot.registro import RegistroDispositivos
 from mente_laylay.iot.seguranca import avaliar_acao
+
+
+class _OrigemResultadoIoT(TypedDict):
+    acao: str
+    dispositivo: str
+    ambiente: str
+    protocolo: str
 
 
 class ControladorIoT:
@@ -72,7 +79,7 @@ class ControladorIoT:
         if dispositivo is None:
             return ResultadoIoT(False, "nao_encontrado", acao_norm, erro="dispositivo não encontrado")
 
-        base = {
+        base: _OrigemResultadoIoT = {
             "acao": acao_norm,
             "dispositivo": dispositivo.nome,
             "ambiente": dispositivo.ambiente,

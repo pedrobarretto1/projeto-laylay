@@ -743,18 +743,71 @@ def montar_fundamentacao(
     return avaliar_validade_fundamentacao(fundamentacao, agora=instante)
 
 
+_GENEROS_MUSICAIS = {"mpb", "jazz", "pop", "rock", "rap", "trap", "samba", "soul", "funk", "reggae", "metal", "blues", "axe"}
 _GRUPOS_ESPECIFICOS = (
     {"politica", "politico", "deputado", "senador", "presidente", "partido", "mandato", "eleito"},
     {"crime", "preso", "condenado", "fraude", "assassinato", "processo"},
     {"doenca", "diagnostico", "cancer", "internado", "sindrome", "tratamento"},
     {"premio", "premiado", "campeao", "venceu", "vencedor", "indicacao"},
-    {"mpb", "jazz", "pop", "rock", "rap", "trap", "samba", "soul", "funk", "reggae", "metal", "blues", "axe"},
+    _GENEROS_MUSICAIS,
     {"fundador", "diretor", "autor", "criador", "inventor", "desenvolvedor", "produtor"},
     {"nascimento", "nasceu", "morreu", "falecido", "casado", "filho", "filha"},
     {"mora", "vive", "cidade", "pais", "brasileiro", "brasileira", "paulista", "carioca", "nacionalidade"},
     {"processador", "ram", "vram", "resolucao", "chipset", "nucleos", "threads"},
     {"ps4", "ps5", "playstation", "xbox", "switch", "plataforma", "compatibilidade"},
 )
+_PERIODO_DA_ROTINA = r"(?:de manha|a tarde|a noite|de madrugada),\s*"
+_PROPOSTA_MUSICAL = re.compile(
+    rf"(?:{_PERIODO_DA_ROTINA})?(?:eu )?(?:colocaria|escolheria|sugeriria|iria de)\s+"
+    r"(?:algo [a-z]+\s*(?:[,—–-]\s*)?tipo\s+)?"
+)
+_ALTERNATIVA_MUSICAL = re.compile(
+    rf"(?:um|uma)\s+(?P<genero>{'|'.join(sorted(_GENEROS_MUSICAIS))})\b"
+)
+
+
+def _generos_em_proposta(frase: str, *, continua_rotina: bool) -> tuple[set[str], bool]:
+    """Separa o gênero escolhido de uma classificação atribuída a obra ou pessoa."""
+    from mente_laylay.cognicao.morfologia_oracao import consultar_morfologia, grupo_nominal_de_papel
+
+    base = normalizar_texto_basico(frase)
+    inicio = _PROPOSTA_MUSICAL.match(base)
+    periodo = re.match(_PERIODO_DA_ROTINA, base)
+    if inicio is None and continua_rotina:
+        inicio = periodo
+    if inicio is None:
+        return set(), False
+    escolha = _ALTERNATIVA_MUSICAL.match(base, inicio.end())
+    if not escolha:
+        return set(), False
+    ocorrencias = [escolha]
+    # Alternativas coordenadas pertencem ao mesmo objeto escolhido.
+    alternativa = re.search(r"\bou\s+(?=um[a]?\s+)", base[escolha.end():])
+    if alternativa:
+        outra = _ALTERNATIVA_MUSICAL.match(base, escolha.end() + alternativa.end())
+        if outra:
+            ocorrencias.append(outra)
+    generos = set()
+    for ocorrencia in ocorrencias:
+        restante = base[ocorrencia.end():].lstrip()
+        palavra = re.match(r"[a-z]+", restante)
+        if palavra and (consultar_morfologia(palavra[0]) or 0) & 2:
+            restante = restante[palavra.end():].lstrip()
+        if inicio is periodo:
+            # A elipse da escolha só se mantém em um grupo nominal. Após
+            # "à noite, um jazz", um predicado independente volta à revisão.
+            complemento = re.split(r",\s*como se\b", restante.rstrip(".!"), maxsplit=1)[0]
+            if complemento:
+                com = re.match(r"(?:,\s*)?com\s+", complemento)
+                if not com or not all(grupo_nominal_de_papel(grupo) for grupo in
+                        re.split(r"\s+e\s+|,\s*", complemento[com.end():])):
+                    continue
+        if restante and not re.match(r"[,.!]\s*|(?:com|de|ou)\s+", restante):
+            continue
+        genero = ocorrencia["genero"]
+        if len(re.findall(rf"\b{genero}\b", base)) == 1:
+            generos.add(genero)
+    return generos, bool(generos and periodo and inicio is not periodo)
 
 _FAMILIARIDADE_INVENTADA = re.compile(
     r"\b(?:j[aá]\s+ouvi|(?:eu\s+)?ouvi\s+(?:(?:alg|um)as?|muitas?)\s+m[uú]sicas?|"
@@ -1216,13 +1269,16 @@ def _predicados_sem_copula_de_foco_prospectivo(frase: str, tema: str) -> str:
     return _normalizar(frase)
 
 
-def _frase_especifica_sem_base(frase: str, tema: str = "") -> bool:
+def _frase_especifica_sem_base(
+    frase: str, tema: str = "", *, generos_propostos: set[str] | None = None,
+) -> bool:
     t = _normalizar(frase)
     if len(t.split()) < 4:
         return False
     if _titulos_citados(frase) or re.search(r"\b(?:18|19|20)\d{2}\b", t):
         return True
-    if any(_grupo_presente(_tokens_caracteristicas(frase), grupo) for grupo in _GRUPOS_ESPECIFICOS):
+    tokens = _tokens_caracteristicas(frase) - (generos_propostos or set())
+    if any(_grupo_presente(tokens, grupo) for grupo in _GRUPOS_ESPECIFICOS):
         return True
     tema_norm = _normalizar(tema)
     from mente_laylay.cognicao.normalizacao_linguagem import enunciacao_avaliativa_de_atividade
@@ -1838,9 +1894,13 @@ def validar_fala_com_fundamentacao(
           and not plano_atual.get("comandos") and not plano_atual.get("requer_execucao")) else ()
     identificacao_sem_evidencia = False
     fim_frase = 0
+    proposta_rotina = False
     for frase_original in frases:
         inicio_frase = original.index(frase_original, fim_frase)
         fim_frase = inicio_frase + len(frase_original)
+        generos_propostos, proposta_rotina = _generos_em_proposta(
+            frase_original, continua_rotina=proposta_rotina,
+        )
         revisao_relato = avaliar_relato_preferencia_usuario(frase_original, relatos_usuario)
         if revisao_relato['estado'] != 'fora_do_recorte':
             revisoes_relatos.append(revisao_relato)
@@ -1885,7 +1945,7 @@ def validar_fala_com_fundamentacao(
         )
         anos = set(re.findall(r"\b(?:18|19|20)\d{2}\b", _normalizar(frase)))
         ano_sem_evidencia = any(ano not in evidencia_norm for ano in anos)
-        tokens = _tokens_caracteristicas(frase)
+        tokens = _tokens_caracteristicas(frase) - generos_propostos
         preferencia_condicional = frase_de_preferencia_condicional(frase_original, alternativas)
         categoria_sem_evidencia = not preferencia_condicional and any(
             _grupo_presente(tokens, grupo) and not _grupo_presente(tokens_evidencia, grupo)
@@ -1910,7 +1970,7 @@ def validar_fala_com_fundamentacao(
         )
         sem_base = bool(
             not base.get("confiavel")
-            and _frase_especifica_sem_base(frase, tema)
+            and _frase_especifica_sem_base(frase, tema, generos_propostos=generos_propostos)
             and not preferencia_condicional
             and not reacao_social_preferencia
             and not explicacao_metalinguistica

@@ -593,6 +593,7 @@ class MemoriaPessoasRuntime:
         fatos = self._extrair_fatos(bruto, nome)
         if not fatos:
             return False
+        mudou = repetiu = False
         if classificacao != "fato_confirmado":
             pessoa["observacoes"].append({
                 "tipo": classificacao, "texto": bruto[:300], "fonte": "usuario",

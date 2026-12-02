@@ -36,6 +36,7 @@ class ContextoCanalConversa:
     canal: str
     interlocutor: str
     instrucao: str = field(repr=False)
+    somente_texto: bool = False
     autoriza_execucao: bool = field(default=False,init=False)
     comprova_fato: bool = field(default=False,init=False)
 
@@ -99,6 +100,7 @@ class RequisicaoTransporteLLM:
     permitir_durante_interacao: bool = False
     tipo_chamada: str = "principal"
     classe_timeout: str = "normal"
+    somente_texto: bool = False
 
 
 @runtime_checkable

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any, Callable, Protocol
 
 from mente_laylay.arquivos.arquivos_sistema import (
     buscar_itens_com_nome,
@@ -22,6 +22,10 @@ from mente_laylay.arquivos.lixeira_laylay import (
 from mente_laylay.arquivos.transacao_arquivos import executar_transacao_arquivo
 
 
+class _RestaurarUltimo(Protocol):
+    def __call__(self, caminho_esperado: str = "", /) -> Any: ...
+
+
 class ArquivosMutacaoRuntime:
     """Agrupa as mutações existentes sem alterar suas regras de segurança."""
 
@@ -38,7 +42,7 @@ class ArquivosMutacaoRuntime:
         solicitar_exclusao_cb: Callable[..., Any] = mover_para_lixeira,
         confirmar_exclusao_cb: Callable[[], Any] = confirmar_exclusao_pendente,
         cancelar_exclusao_cb: Callable[[], Any] = cancelar_exclusao_pendente,
-        restaurar_ultimo_cb: Callable[[str], Any] = restaurar_ultimo_item,
+        restaurar_ultimo_cb: _RestaurarUltimo = restaurar_ultimo_item,
         exclusao_pendente_cb: Callable[[], bool] = existe_exclusao_pendente,
     ) -> None:
         self._resolver_caminho = resolver_caminho_cb

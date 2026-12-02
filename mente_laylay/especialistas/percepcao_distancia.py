@@ -30,7 +30,7 @@ def interpretar_linha_distancia(linha: str, sequencia: int) -> dict:
 
 def interpretar_linha_protecao(linha: str, sequencia: int, sessao: str) -> dict:
     p = linha.split()
-    fases = FASES_REFLEXO | {"PRONTA", "BLOQUEADA", "CONCLUIDA", "CANCELADA", "FALHA_PWM", "ESPERA_BUSCA"}
+    fases = FASES_REFLEXO | {"PRONTA", "BLOQUEADA", "CONCLUIDA", "CANCELADA", "FALHA_PWM", "ESPERA_BUSCA", "FRUSTRADA"}
     if (len(p) not in {10,13} or p[:4] != ["GUARD", "1", str(sequencia), sessao]
         or p[6] not in RISCOS or p[7] not in fases or p[8:10] != ["130", "100"]
         or not all(v.isdecimal() and 0 <= int(v) <= 4294967295 for v in p[4:6])):
@@ -38,7 +38,7 @@ def interpretar_linha_protecao(linha: str, sequencia: int, sessao: str) -> dict:
     reacao, tentativa, vigia = "NENHUMA", 0, False
     if len(p)==13:
         if (p[10] not in {"NENHUMA","MEDO","PAVOR","IRRITADA","ALERTA"}
-            or p[11] not in {"0","1","2","3","4"} or p[12] not in {"0","1"}):
+            or p[11] not in {"0","1","2","3","4","5","6"} or p[12] not in {"0","1"}):
             raise ValueError("receipt_alerta_invalido")
         reacao, tentativa, vigia = p[10], int(p[11]), p[12]=="1"
     return {"incidente_id": int(p[4]), "motor_origem_seq": int(p[5]),

@@ -13,6 +13,7 @@ import shutil
 import threading
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -136,7 +137,7 @@ class LixeiraLaylay:
             if not (callable(resolver) and callable(concluir)):
                 return ResultadoLixeira("confirmacao_indisponivel", False)
             resolucao = resolver("sim")
-            if resolucao.get("status") not in {"aceitar", "em_processamento"}:
+            if not isinstance(resolucao, Mapping) or resolucao.get("status") not in {"aceitar", "em_processamento"}:
                 return ResultadoLixeira("confirmacao_concorrente", False)
             metadados = dict(pendencia.get("metadados") or {})
             caminho = str(metadados.get("caminho") or pendencia.get("referencia") or "")

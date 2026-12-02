@@ -5,11 +5,17 @@ from __future__ import annotations
 import json
 from typing import Any, Callable
 
+from mente_laylay.cognicao.estado_tecnico_llm import FALHA_CONTRATO_SAIDA_LLM
 
-def interpretar_payload_llm(payload: dict, *, log: Callable[[str], Any] = print) -> str:
+
+def interpretar_payload_llm(
+    payload: dict, *, log: Callable[[str], Any] = print, somente_texto: bool = False,
+) -> str:
     escolha = payload["choices"][0]
     mensagem = escolha["message"]
     tool_calls = mensagem.get("tool_calls") or []
+    if somente_texto and (tool_calls or mensagem.get("function_call") or not isinstance(mensagem.get("content"), str)):
+        return FALHA_CONTRATO_SAIDA_LLM
     if tool_calls:
         chamada = tool_calls[0]
         funcao = chamada.get("function", {})

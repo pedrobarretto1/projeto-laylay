@@ -957,6 +957,15 @@ def validar_aderencia_contrato_fala(
 ) -> dict[str, Any]:
     """Verifica violações fortes do roteiro sem interpretar comandos."""
     contrato = dict(contrato_fala or {})
+    from mente_laylay.cognicao.explicacao_fala_historica import avaliar_citacao_publicada
+    citacao = avaliar_citacao_publicada(fala, plano={
+        'id': turno_id, 'texto_usuario': texto_usuario, 'contrato_fala': contrato,
+        'autoriza_execucao': contrato.get('autoriza_execucao'),
+    })
+    if citacao is not None:
+        aceita = not citacao['problemas']
+        return {**citacao, 'avaliado': True, 'aceita': aceita, 'requer_reparo': not aceita,
+                'estrategia': 'citacao_publicada', 'contrato_reparo': {}}
     from mente_laylay.cognicao.adequacao_pessoal import avaliar_adequacao_pessoal
     adequacao = avaliar_adequacao_pessoal(texto_usuario, fala, plano={'id':turno_id,
         'texto_usuario':texto_usuario, 'contrato_fala':contrato,

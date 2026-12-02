@@ -257,7 +257,7 @@ class DevConsoleRuntime:
             resumo = sanitizar_corpo_dev({"conexao": "indisponivel", "fase": "desconhecida", "erro": "falha_leitura_corporal"})
         with self._lock:
             if resumo != self._corpo_dev:
-                campos_transicao = ("intencao", "fase", "conexao", "trace_id", "companhia_ativa", "motivo_companhia", "risco_fisico", "fase_protecao", "reacao_sensor", "tentativa_busca", "reinicios_esp", "perdas_sessao_esp", "recuperacao_corporal")
+                campos_transicao = ("intencao", "fase", "conexao", "trace_id", "companhia_ativa", "motivo", "motivo_companhia", "risco_fisico", "fase_protecao", "reacao_sensor", "tentativa_busca", "reinicios_esp", "perdas_sessao_esp", "recuperacao_corporal")
                 chave_anterior = tuple(self._corpo_dev.get(k) for k in campos_transicao)
                 chave_nova = tuple(resumo.get(k) for k in campos_transicao)
                 self._corpo_dev = resumo
@@ -266,7 +266,10 @@ class DevConsoleRuntime:
                     self.registrar_linha(
                         f"[AUTONOMIA:CORPO] {resumo['intencao'] or 'nenhuma'}/{resumo['fase']} "
                         f"| {resumo['conexao']} | turno-{resumo['trace_id'] or 'nenhum'} "
-                        f"| {resumo['risco_fisico']}/{resumo['fase_protecao']} | {resumo['reacao_sensor']}",
+                        f"| {resumo['risco_fisico']}/{resumo['fase_protecao']} | {resumo['reacao_sensor']} "
+                        f"| motivo={resumo['motivo'] or resumo['motivo_companhia'] or 'não informado'} "
+                        f"| frontal={resumo['sensor_frente'] or 'não medido'} "
+                        f"| imu={resumo['imu_estado'] or 'não medida'}/{resumo['imu_manuseio'] or 'não medido'}",
                         origem="runtime")
             return dict(self._corpo_dev)
 

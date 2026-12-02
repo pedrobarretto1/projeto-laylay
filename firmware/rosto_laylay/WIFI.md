@@ -20,9 +20,24 @@ internet nem mudar a montagem: OLED SDA8/SCL9; ponte GPIO1/2/3/4 e SLEEP7.
    configurada. Emoções, fala, hack, glitch e comandos corporais reutilizam o
    mesmo runtime, autorização e receipts do controle USB.
 
-O JSON guarda o IP obtido do roteador. Se o DHCP mudar esse endereço, execute
-novamente a configuração local. `laylay-corpo.local` é anunciado pela placa,
-mas nesta versão o cliente usa IPv4 para limitar o tempo de conexão.
+O JSON guarda o primeiro IP confirmado. Se esse endereço ficar inacessível,
+a Laylay tenta localizar `laylay-corpo.local` pela rede. Para aceitar o IP
+descoberto, o cliente e o firmware precisam confirmar um desafio com a chave
+do pareamento. O caminho direto pelo IP salvo continua disponível para
+firmwares anteriores. O primeiro ingresso do ESP32 em um Wi-Fi novo ainda
+usa o configurador local pela USB.
+
+### Casa e SENAI
+
+O firmware com dois perfis conserva a rede gravada pela versão anterior.
+Para adicionar outra, conecte o PC à nova rede e use o mesmo configurador USB.
+O ESP32 guarda até dois nomes de rede e reutiliza o pareamento do corpo.
+Configurar um nome já salvo atualiza a senha desse perfil.
+
+Ao ligar, o corpo tenta primeiro a última rede configurada. Se ela estiver
+indisponível, ele tenta a outra. A rede precisa permitir comunicação local
+entre o computador e o ESP32. Se o Wi-Fi compartilhado bloquear essa
+comunicação, use o hotspot do PC ou a conexão USB.
 
 ### Usar outra cópia no mesmo PC
 

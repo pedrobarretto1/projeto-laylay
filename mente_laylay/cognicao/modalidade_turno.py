@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import time
 import unicodedata
-from typing import Any, Callable, Dict, TYPE_CHECKING
+from typing import Any, Callable, Dict, Mapping, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from mente_laylay.cognicao.contratos_turno import SnapshotComandoIA
@@ -19,6 +19,7 @@ from mente_laylay.cognicao.referencias_linguagem import (
 )
 from mente_laylay.cognicao.gramatica_operacional import (
     referencia_resposta_para_nota,
+    recurso_inventario_pedido,
     texto_pede_avanco_midia_via_vai,
     texto_pede_restauracao_contextual,
     tipo_recurso_nucleo_operacional,
@@ -640,22 +641,15 @@ def _classificar_modalidade_base(
     # Inventários locais são consultas operacionais, mesmo quando formulados
     # como pergunta. Sem esta distinção, "quais minhas playlists" cai na
     # conversa generativa e a LLM pode inventar nomes em vez de ler o arquivo.
-    if re.search(r"\bplaylists?\b", t) and re.search(
-        r"\b(?:que|quais|quantas|lista|listar|liste|mostra|mostrar|mostre|"
-        r"fale|fala|diga|diz)\b",
-        t,
-    ):
+    inventario = recurso_inventario_pedido(t)
+    if inventario == "playlist":
         resultado.update(
             modalidade="comando", confianca=0.99,
             motivo="consulta explícita ao inventário local de playlists",
             acao_explicita=True, autoriza_execucao=True, natureza_acao="consulta",
         )
         return resultado
-    if re.search(r"\b(?:e-?mail|emails?)\b", t) and re.search(
-        r"\b(?:que|quais|quantos|lista|listar|mostra|mostrar|mostre|fale|fala|"
-        r"diga|diz|leia|ler|resuma|resumo)\b",
-        t,
-    ):
+    if inventario == "email":
         resultado.update(
             modalidade="comando", confianca=0.99,
             motivo="consulta explícita à caixa de e-mail",
@@ -2685,12 +2679,12 @@ _NATUREZAS_VETO_MONOTONICO = frozenset({
 })
 
 
-def turno_tem_veto_execucao(turno: Dict[str, Any] | None) -> bool:
+def turno_tem_veto_execucao(turno: Mapping[str, Any] | None) -> bool:
     """Consulta o receipt soberano que nenhuma camada posterior pode revogar."""
     return bool(dict(turno or {}).get("veto_execucao_operacional"))
 
 
-def autoriza_execucao_efetiva(turno: Dict[str, Any] | None) -> bool:
+def autoriza_execucao_efetiva(turno: Mapping[str, Any] | None) -> bool:
     """Autoridade efetiva exige autorização positiva e ausência de veto sticky."""
     leitura = dict(turno or {})
     return bool(leitura.get("autoriza_execucao") and not turno_tem_veto_execucao(leitura))

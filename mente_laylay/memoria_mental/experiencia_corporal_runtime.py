@@ -16,6 +16,8 @@ from mente_laylay.memoria_mental.decisao_observada import (
     NaoQualificacaoMedicao,
 )
 from mente_laylay.cognicao.contratos_turno import SnapshotComandoIA
+from mente_laylay.emocoes.incorporacao_corporal import registrar_afeto_corporal
+from mente_laylay.emocoes.estado_incorporado import incorporar_experiencia
 
 
 def medicoes_rotacao_observadas(dados: Mapping[str, Any], *, ocorrencia_id: str) -> tuple[MedicaoObservada, ...]:
@@ -199,9 +201,11 @@ class ExperienciaCorporalRuntime:
 
     def __init__(self, *, estado: Any, diagnostico_getter: Callable[[], Mapping[str, Any]],
                  relatar_falha: Callable[..., Any] | None = None,
-                 clock: Callable[[], float] = time.time) -> None:
+                 clock: Callable[[], float] = time.time,
+                 prioridade_interacao_getter: Callable[[], bool] | None = None) -> None:
         self.estado, self.diagnostico_getter = estado, diagnostico_getter
         self.relatar_falha, self.clock = relatar_falha, clock
+        self.prioridade_interacao_getter = prioridade_interacao_getter or (lambda: False)
         self.aprendizado: Any = None
         self._ultimo_erro = ""
         self._lock = threading.RLock()
@@ -212,6 +216,14 @@ class ExperienciaCorporalRuntime:
         # Sinal coalescido, sem payload, fila ou autoridade. O consumidor
         # acorda e relê o mesmo estado factual; nunca gera fala na thread USB.
         self.notificacao_observada = threading.Event()
+
+    def _integrar_afeto(self, e: Mapping[str, Any], diagnostico: Mapping[str, Any]) -> None:
+        # Afeto passa pela mesma transacao da mente e nunca pela porta motora.
+        try:
+            registrar_afeto_corporal(self.estado, e, diagnostico, agora=self.clock(),
+                prioridade=bool(self.prioridade_interacao_getter()))
+        except Exception as erro:
+            self._falha("falha_integracao_afeto_corporal", erro)
 
     def observar_sensores(self, diagnostico: Mapping[str, Any], *, perfil: str) -> dict[str, Any]:
         """Consome GUARD/DIST do owner; não executa, não estima movimento."""
@@ -227,10 +239,10 @@ class ExperienciaCorporalRuntime:
             or sensores.get("suportado") is not True or sensores.get("recente") is not True
             or p.get("origem") != "executor_protecao_esp" or p.get("recente") is not True
             or p.get("autoriza_execucao") is not False or risco not in RISCOS
-            or fase not in FASES_REFLEXO | {"PRONTA","BLOQUEADA","CONCLUIDA","CANCELADA","FALHA_PWM","ESPERA_BUSCA"}
+            or fase not in FASES_REFLEXO | {"PRONTA","BLOQUEADA","CONCLUIDA","CANCELADA","FALHA_PWM","ESPERA_BUSCA","FRUSTRADA"}
             or type(consulta) is not int or consulta <= 0
             or type(incidente) is not int or incidente <= 0
-            or type(p.get("tentativa_busca")) is not int or not 0 <= p["tentativa_busca"] <= 4):
+            or type(p.get("tentativa_busca")) is not int or not 0 <= p["tentativa_busca"] <= 6):
             return {}
         with self._lock:
             anterior_sessao, anterior_consulta, anterior_incidente = self._consulta_sensorial
@@ -247,7 +259,7 @@ class ExperienciaCorporalRuntime:
             if tuple(anterior.get("assinatura_observacao", ())) == assinatura:
                 return deepcopy(anterior)
             agora = self.clock()
-            desfechos = {"ESPERA_BUSCA":"busca_em_espera", "BLOQUEADA":"protecao_bloqueada",
+            desfechos = {"ESPERA_BUSCA":"busca_em_espera", "FRUSTRADA":"busca_esgotada", "BLOQUEADA":"protecao_bloqueada",
                 "CONCLUIDA":"reflexo_concluido", "CANCELADA":"reflexo_cancelado",
                 "FALHA_PWM":"falha_pwm", "PRONTA":"protecao_rearmada"}
             resultado = desfechos.get(fase,"reflexo_em_andamento")
@@ -257,6 +269,7 @@ class ExperienciaCorporalRuntime:
                 marcos.append(resultado)
             e = {**anterior, "id":identidade, "tipo":"episodio_sensorial", "origem":"executor_corpo",
                 "origem_intencao":"reflexo_firmware", "nome":"protecao_sensorial", "familia":"protecao_sensorial",
+                "transporte_observado":diagnostico.get("transporte",""),
                 "perfil":perfil, "variante":0, "turno_id":"", "sessao":sessao,
                 "incidente_id":incidente, "consulta_id":consulta,
                 "iniciada_em":anterior.get("iniciada_em",agora), "ts":agora,
@@ -271,7 +284,7 @@ class ExperienciaCorporalRuntime:
                     [{"fase":fase,"risco":risco,"tentativa":p["tentativa_busca"],"ts":agora}])[-12:]}
             if novo_marco and resultado == "busca_em_espera":
                 e["espera_observada_em"] = agora
-            marco = ("recuperacao" if risco == "NENHUM" else "inicio"
+            marco = ("busca_esgotada" if fase == "FRUSTRADA" else "recuperacao" if risco == "NENHUM" else "inicio"
                 if risco == e["risco_inicial_observado"] else f"mudanca:{risco}")
             relatos = list(anterior.get("marcos_relato") or [])
             observado = next((m for m in relatos if m["marco"] == marco), None)
@@ -286,8 +299,11 @@ class ExperienciaCorporalRuntime:
                 h = [e if item.get("id")==identidade else item for item in h]
                 if not any(item.get("id")==identidade for item in h):
                     h.append(e)
-                return {**mental, "historico_corporal":_limitar_historico(h), "experiencia_corporal":e}
+                novo={**mental, "historico_corporal":_limitar_historico(h), "experiencia_corporal":e}
+                return incorporar_experiencia(novo,e,diagnostico,agora=agora)
             self.estado.atualizar("mental",publicar)
+            if novo_marco and fase in {"FRUSTRADA","CONCLUIDA"}:
+                self._integrar_afeto(e, diagnostico)
             if novo_relato:
                 self.notificacao_observada.set()
             if novo_marco and self.aprendizado is not None:
@@ -326,14 +342,17 @@ class ExperienciaCorporalRuntime:
                  "nome": "manuseio", "sessao": sessao, "perfil": perfil, "variante": 0, "turno_id": "",
                  "ts": self.clock(), "resultado": m.lower(), "observacao_confirmada": True, "confirmado": False,
                  "origem": "executor_corpo", "evidencia": "imu_esp_recente", "autoriza_execucao": False,
+                 "transporte_observado":diagnostico.get("transporte",""),
                  "prova_deslocamento": False, "parada_confirmada": False, "movimentos_confirmados": 0,
                  "duracao_comandada_confirmada_ms": 0,
                  "fase_manuseio": fase, "evento_manuseio": i.get("evento_manuseio"),
                  "repeticoes_manuseio": i.get("repeticoes_manuseio", 0),
+                 "id_episodio_manuseio": i.get("id_episodio_manuseio",0),
                  "leituras_observadas": {k: i.get(k) for k in ("modelo", "roll_graus", "pitch_graus", "yaw_relativo_graus")}}
-            self.estado.atualizar("mental", lambda mental: {**mental,
+            self.estado.atualizar("mental", lambda mental: incorporar_experiencia({**mental,
                 "historico_corporal": _limitar_historico(list(mental.get("historico_corporal") or []) + [e]),
-                "experiencia_corporal": e})
+                "experiencia_corporal": e},e,diagnostico,agora=e["ts"]))
+            self._integrar_afeto(e, diagnostico)
             from mente_laylay.especialistas.percepcao_inercial import DESCRICOES_POSTURAS_IMU
             if fase in DESCRICOES_POSTURAS_IMU or fase in {"DESCONFIADA", "SUSTO", "RESMUNGO", "DESORIENTADA", "RECOMPONDO"}:
                 self.notificacao_observada.set()
@@ -391,6 +410,8 @@ class ExperienciaCorporalRuntime:
                 and sensores.get("recente") is True and sensores.get("origem")=="owner_usb_dist_guard"
                 and p.get("recente") is True and p.get("origem")=="executor_protecao_esp"
                 and p.get("autoriza_execucao") is False and origem_medida
+                and (not ocorrencia or ocorrencia.get("marco") != "busca_esgotada"
+                     or (p.get("fase")=="FRUSTRADA" and p.get("incidente_id")==fonte.get("incidente_id")))
                 and 0 <= self.clock()-evento.get("timestamp",0) < 25)
         origem_medida = any(e.get("sessao")==fonte.get("sessao")
             and e.get("evento_manuseio")==fonte.get("evento_manuseio")
@@ -474,6 +495,9 @@ class ExperienciaCorporalRuntime:
             recuperacao = marco["marco"] == "recuperacao"
             descricao = ("A proteção voltou a registrar ausência de alerta nos sensores; isso não mede deslocamento nem garante todo o entorno."
                 if recuperacao else descricoes.get(marco["risco"], "A proteção registrou uma mudança de alerta."))
+            esgotada = marco["marco"] == "busca_esgotada"
+            if esgotada:
+                descricao = "Minha busca por uma passagem esgotou as tentativas; estou aguardando uma mudança nas leituras frontais, sem confirmação de saída."
             fonte = {"tipo_observacao":"protecao_sensorial", "sessao":e["sessao"],
                 "experiencia_id":e["id"], "incidente_id":e["incidente_id"],
                 "risco_observado":e["risco_inicial_observado"],
@@ -486,7 +510,8 @@ class ExperienciaCorporalRuntime:
                 "ocorrencia_observada":{"episodio_id":e["id"], "marco":marco["marco"]},
                 "chave":f"protecao:{e['sessao']}:{e['incidente_id']}:{marco['marco']}", "confianca":.94,
                 "utilidade":80, "assunto":f"protecao:{marco['risco'].lower()}",
-                "motivo":"Reação breve e fofa a algo medido no próprio corpo. Pode ficar em silêncio; não afirmar deslocamento, caminho percorrido ou segurança além da medição.",
+                "motivo":("Reação breve ao esgotamento das tentativas. Pode pedir ajuda com humor ou impaciência, sem acusar alguém nem afirmar estar cercada de todos os lados. Respeite a prioridade da conversa."
+                          if esgotada else "Reação breve e fofa a algo medido no próprio corpo. Pode ficar em silêncio; não afirmar deslocamento, caminho percorrido ou segurança além da medição."),
                 "executavel":False, "autoriza_execucao":False}
             if not self.evento_presenca_vigente(evento):
                 return {}
@@ -598,6 +623,13 @@ class ExperienciaCorporalRuntime:
              "movimentos_confirmados": sum(r.get("aplicacao_pwm_confirmada") is True for r in receipts),
              "parada_confirmada": bool(receipts and receipts[-1].get("parada_confirmada") is True),
              "prova_deslocamento": False, "autoriza_execucao": False}
+        # Tempo de sessao renovavel e estimativa conservadora de atividade,
+        # separado da duracao de PWM comandada e sem prova de deslocamento.
+        janelas=[r.get("duracao_sessao_observada_ms") for r in receipts if r.get("rota_continua") is True
+                 and r.get("aplicacao_pwm_confirmada") is True]
+        if janelas:
+            e["janela_atividade_observada_ms"]=sum(min(25000,max(0,v)) for v in janelas if type(v) is int)
+            e["fim_programado"]=bool(receipts[-1].get("fim_programado") is True)
         if retorno.get("rotacao_medida_graus") is not None:
             e.update(rotacao_medida_graus=retorno["rotacao_medida_graus"],
                      prova_rotacao=retorno.get("prova_rotacao") is True,
@@ -612,6 +644,10 @@ class ExperienciaCorporalRuntime:
         if nao_qualificacoes:
             e["nao_qualificacoes_medicao"] = [asdict(item) for item in nao_qualificacoes]
         novo = False
+        try:
+            diag_motivacao=self.diagnostico_getter()
+        except Exception:
+            diag_motivacao={}
         with self._lock:
             if self.estado is not None:
                 def publicar(mental):
@@ -621,7 +657,8 @@ class ExperienciaCorporalRuntime:
                         return mental
                     novo = True
                     e = {**e, "pertence_ao_turno_atual": bool(e["turno_id"] and str((mental.get("turno_atual") or {}).get("id", "")) == e["turno_id"])}
-                    return {**mental, "historico_corporal": _limitar_historico(historico + [e]), "experiencia_corporal": e}
+                    atualizado={**mental, "historico_corporal": _limitar_historico(historico + [e]), "experiencia_corporal": e}
+                    return incorporar_experiencia(atualizado,e,diag_motivacao,agora=e["ts"])
                 self.estado.atualizar("mental", publicar)
             else:
                 novo = True
@@ -736,7 +773,10 @@ class ExperienciaCorporalRuntime:
                 duracao = sum(m[2] for m in e.get("movimentos", [])
                     if isinstance(m, (list, tuple)) and len(m) == 3
                     and type(m[2]) is int and 0 <= m[2] <= 5000)
-            if type(duracao) is not int or not 0 < duracao <= 20000:
+            janela=e.get("janela_atividade_observada_ms")
+            if type(janela) is int and 0<janela<=25000:
+                duracao=max(duracao if type(duracao) is int else 0,janela)
+            if type(duracao) is not int or not 0 < duracao <= 25000:
                 continue
             vistos.add(e["id"])
             if idade <= 60:

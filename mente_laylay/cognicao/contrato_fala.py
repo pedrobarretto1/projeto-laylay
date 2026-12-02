@@ -806,6 +806,8 @@ def construir_contrato_semantico_fala(
         base,
     ))
     from mente_laylay.cognicao.referencias_linguagem import consulta_escolha_justificada, enunciados_discursivos
+    if saudacao and cortesia_de_saida and len(enunciados_discursivos(bruto)) == 1:
+        saudacao = False
     escolha_justificada = False
     if opiniao and not (planejamento.get("requer_execucao")
                         or planejamento.get("comandos") or leitura.get("autoriza_execucao")):
@@ -1190,12 +1192,23 @@ def construir_contrato_semantico_fala(
         # A projeção não dispensa outras consultas, fatos ou receipts.
         resultado['projecao_de_consequencia'] = True
     resultado['agradecimento_exclusivo'] = agradecimento_exclusivo
-    from mente_laylay.cognicao.continuidade_resposta import RespostasAnterioresTurno
-    if resultado.get('turno_id') and texto and falas_recentes:
+    from mente_laylay.cognicao.continuidade_resposta import RespostasAnterioresTurno, selecionar_fala_publicada
+    from mente_laylay.cognicao.referencias_linguagem import ancora_citacao_publicada_assistente
+    ancora_citacao = (
+        ancora_citacao_publicada_assistente(texto)
+        if leitura.get('autoriza_execucao') is False
+        and not planejamento.get('requer_execucao') and not planejamento.get('comandos')
+        else ''
+    )
+    if resultado.get('turno_id') and texto and (falas_recentes or ancora_citacao):
         resultado['respostas_anteriores_turno'] = RespostasAnterioresTurno(
             str(resultado['turno_id']), str(texto),
             tuple(fala for fala in falas_recentes[-3:] if isinstance(fala, str) and fala.strip()),
+            citacao_solicitada=selecionar_fala_publicada(ancora_citacao, mensagens_recentes)
+            if ancora_citacao else None,
         )
+        if ancora_citacao:
+            return resultado
     from mente_laylay.cognicao.fonte_capacidades_turno import FonteCapacidadesTurno
     fonte_capacidades = evidencia_capacidades.get('fonte_capacidades_turno')
     if type(fonte_capacidades) is FonteCapacidadesTurno and fonte_capacidades.vigente(str(texto),resultado.get('turno_id')):

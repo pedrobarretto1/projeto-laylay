@@ -39,6 +39,7 @@ _AGRADECIMENTO_A_CONVERSA = re.compile(
     r"(?:conversa|papo|bate[- ]papo|companhia)(?: de hoje)?(?:\s*[, ]+\s*(?:lay|laylay|chatgpt))?"
 )
 _ATE_PROXIMA = r"(?:ate (?:mais|logo|amanha|a proxima)|tchau)"
+_SAIDA_APOS_CORTESIA = re.compile(rf"(?:[,;]\s*|e\s+)?{_ATE_PROXIMA}")
 _FECHO_DE_SAIDA = re.compile(rf"(?:^|[,;—]\s*|\s+[-–]\s+)(?P<fecho>{_ATE_PROXIMA})"
                             r"(?:[, ]+(?:lay|laylay|chatgpt))?$")
 _SAIDA_DO_FALANTE = re.compile(r"(?:eu )?(?:vou|preciso|tenho que) [a-z]+r\b")
@@ -77,6 +78,9 @@ def _ler_fecho_social(texto: str) -> tuple[str, tuple[str, ...]]:
                 ))):
             return fecho["fecho"], anteriores
     saudacao, resto = separar_saudacao_inicial(final)
+    if (saudacao in SAUDACOES_TEMPORAIS and _SAIDA_APOS_CORTESIA.fullmatch(resto)
+            and not texto_e_metalinguistico(partes[-1])):
+        return saudacao, partes[:-1]
     if (saudacao in SAUDACOES_TEMPORAIS and not resto and len(partes) >= 2
             and _AGRADECIMENTO_A_CONVERSA.fullmatch(normalizar_texto_basico(partes[-2]).strip(" .!"))):
         return saudacao, partes[:-2]
@@ -96,7 +100,7 @@ def retribui_despedida_social(fala: str) -> bool:
     final = normalizar_texto_basico(partes[-1]).strip(" .!")
     saudacao, resto = separar_saudacao_inicial(final)
     return bool((_FECHO_DE_SAIDA.search(final) and not texto_e_metalinguistico(partes[-1]))
-        or (saudacao in SAUDACOES_TEMPORAIS and (not resto or re.fullmatch(rf"(?:e )?{_ATE_PROXIMA}", resto))))
+        or (saudacao in SAUDACOES_TEMPORAIS and (not resto or _SAIDA_APOS_CORTESIA.fullmatch(resto))))
 
 
 def realizar_despedida_social(texto: str, *, plano: Mapping[str, Any]) -> str:

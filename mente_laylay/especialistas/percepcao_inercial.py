@@ -17,7 +17,7 @@ FASES_MANUSEIO = {"TRANQUILA", "CURIOSA", "DESCONFIADA", "SUSTO", "RESMUNGO", "D
 
 def interpretar_imu(linha: str, sequencia: int) -> dict:
     p = linha.split()
-    if (len(p) not in {13, 14, 18} or p[:4] != ["IMU", "1", str(sequencia), "104"]
+    if (len(p) not in {13, 14, 18, 19} or p[:4] != ["IMU", "1", str(sequencia), "104"]
             or p[4] not in ESTADOS_IMU or p[6] not in {"0", "1"} or p[12] not in MANUSEIOS):
         raise ValueError("imu_nao_correlacionada")
     idade, roll, pitch, yaw, gz, norma = (int(p[i]) for i in (5, 7, 8, 9, 10, 11))
@@ -31,7 +31,7 @@ def interpretar_imu(linha: str, sequencia: int) -> dict:
     if valida and identidade not in {104, 152}:
         raise ValueError("imu_identidade_nao_suportada")
     episodio = {}
-    if len(p) == 18:
+    if len(p) in {18,19}:
         evento, idade_fase, repeticoes = map(int,p[15:18])
         if (p[14] not in FASES_MANUSEIO or not 0 <= evento <= 4294967295
                 or not 0 <= idade_fase <= 4294967295 or not 0 <= repeticoes <= 3
@@ -39,6 +39,10 @@ def interpretar_imu(linha: str, sequencia: int) -> dict:
             raise ValueError("episodio_manuseio_invalido")
         episodio = {"fase_manuseio": p[14], "evento_manuseio": evento,
                     "idade_fase_ms": idade_fase, "repeticoes_manuseio": repeticoes}
+        if len(p)==19:
+            identidade_episodio=int(p[18])
+            if not 0<=identidade_episodio<=4294967295:raise ValueError("id_episodio_manuseio_invalido")
+            episodio["id_episodio_manuseio"]=identidade_episodio
     return {**episodio, "estado": p[4], "idade_ms": idade, "calibrada": p[6] == "1",
             "modelo": "ICM20689_compativel" if identidade == 152 else "MPU6050" if identidade == 104 else "nao_identificada",
             "roll_graus": roll / 100 if valida else None,

@@ -113,5 +113,19 @@ int main() {
   autenticar(); face("abcdef06", OrigemControle::TCP); motor("abcdef06", 1, OrigemControle::TCP);
   Serial.saida.clear(); enviarUsbLongo("WIFI_CONFIG 1 4c61796c6179 - " + tokenTeste);
   assert(Serial.saida == "WIFI_CONFIGURED 1\n" && !tcpClientePresente); parados();
+  Serial.saida.clear(); enviarUsbLongo("WIFI_CONFIG 1 7465726365697261 - " + tokenTeste);
+  assert(Serial.saida == "ERROR 1 WIFI_PERFIS_CHEIOS\n");
+  assert(!strcmp(configWifi.ssid, "Laylay"));
+  assert(perfisWifiValidos(perfisWifi) && perfisWifi.total == 2 && perfisWifi.preferido == 1);
+  tentativaWifiIniciada = true;
+  assert(!alternarPerfilWifiNaRetentativa(inicioProvisionamentoWifi + 65000));
+  assert(alternarPerfilWifiNaRetentativa(inicioProvisionamentoWifi + 70000));
+  assert(!memcmp(&anterior, &configWifi, sizeof(anterior)));
+  assert(alternarPerfilWifiNaRetentativa(inicioProvisionamentoWifi + 85000));
+  assert(!strcmp(configWifi.ssid, "Laylay"));
+  Serial.saida.clear(); enviarUsbLongo("WIFI_CONFIG 1 4c61796c6179 6e6f766173656e6861 " + tokenTeste);
+  assert(Serial.saida == "WIFI_CONFIGURED 1\n" && perfisWifi.total == 2);
+  assert(!strcmp(configWifi.senha, "novasenha"));
+  assert(!memcmp(&anterior, &perfisWifi.redes[0], sizeof(anterior)));
   puts("WiFi: config USB máximo/sem eco, autenticação, owner único, ACKs isolados, STOP, cortes/replay/backpressure GREEN (hardware externo simulado).");
 }

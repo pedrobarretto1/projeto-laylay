@@ -69,7 +69,7 @@ class FormaOndaMicrofone(QWidget):
         self.setObjectName("microphoneWaveform")
         self.setMinimumHeight(34)
         self.setMaximumHeight(44)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._alvo = 0.0
         self._nivel = 0.0
         self._ativo = False
@@ -134,12 +134,12 @@ class FormaOndaMicrofone(QWidget):
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         centro = self.height() / 2.0
         largura = max(1.0, self.width() - 8.0)
         passo = largura / max(1, len(self._amostras) - 1)
         cor_base = QColor("#63313B" if not self._ativo else "#FF536D")
-        painter.setPen(QPen(cor_base, 1.3, Qt.SolidLine, Qt.RoundCap))
+        painter.setPen(QPen(cor_base, 1.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         painter.drawLine(4, int(centro), self.width() - 4, int(centro))
         for indice, amostra in enumerate(self._amostras):
             distancia = abs(indice - (len(self._amostras) - 1) / 2)
@@ -207,11 +207,11 @@ class CapaMusicaGenerica(QWidget):
             )
             if resposta.url().toString() != esperado:
                 return
-            if resposta.error() != QNetworkReply.NoError:
+            if resposta.error() != QNetworkReply.NetworkError.NoError:
                 self._tentar_proxima_capa()
                 return
             pixmap = QPixmap()
-            if pixmap.loadFromData(bytes(resposta.readAll())):
+            if pixmap.loadFromData(resposta.readAll().data()):
                 self._pixmap = pixmap
                 self.update()
             else:
@@ -221,7 +221,7 @@ class CapaMusicaGenerica(QWidget):
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         retangulo = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
         lado = max(1.0, min(retangulo.width(), retangulo.height()))
         raio = max(2.0, min(9.0, lado * 0.14))
@@ -230,22 +230,22 @@ class CapaMusicaGenerica(QWidget):
             caminho.addRoundedRect(retangulo, raio, raio)
             painter.setClipPath(caminho)
             imagem = self._pixmap.scaled(
-                self.size(), Qt.KeepAspectRatioByExpanding,
-                Qt.SmoothTransformation,
+                self.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation,
             )
             x = (self.width() - imagem.width()) // 2
             y = (self.height() - imagem.height()) // 2
             painter.drawPixmap(x, y, imagem)
             painter.setClipping(False)
             painter.setPen(QPen(QColor("#55313B"), 1))
-            painter.setBrush(Qt.NoBrush)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(retangulo, raio, raio)
             return
         painter.setPen(QPen(QColor("#55313B"), 1))
         painter.setBrush(QColor("#251A20"))
         painter.drawRoundedRect(retangulo, raio, raio)
         espessura = max(1.1, min(2.2, lado * 0.052))
-        painter.setPen(QPen(QColor("#FF5C73"), espessura, Qt.SolidLine, Qt.RoundCap))
+        painter.setPen(QPen(QColor("#FF5C73"), espessura, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         centro_x = self.width() / 2.0
         centro_y = self.height() / 2.0
         raio_disco = lado * 0.27

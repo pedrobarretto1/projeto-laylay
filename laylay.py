@@ -99,6 +99,7 @@ if os.environ.get("LAYLAY_SMOKE_DISTRIBUICAO", "").casefold() in {"1", "true", "
 from mente_laylay.autonomia.comandos_sistema import (
     abrir_programa as _abrir_programa_mente,
     fechar_programa as _fechar_programa_mente,
+    listar_apps_instalados_appopener as _listar_apps_instalados_appopener,
 )
 from mente_laylay.autonomia.composicao_ciclo_comandos import (
     criar_composicao_ciclo_comandos_runtime as _criar_composicao_ciclo_comandos_runtime,
@@ -307,6 +308,15 @@ from mente_laylay.integracao.registro_conversa_llm import (
 )
 from mente_laylay.integracao.desktop_bridge import (
     criar_desktop_bridge_runtime as _criar_desktop_bridge_runtime,
+)
+from mente_laylay.integracao.chat_mobile import (
+    criar_chat_mobile_runtime as _criar_chat_mobile_runtime,
+)
+from mente_laylay.integracao.companion_mobile import (
+    criar_companion_mobile_runtime as _criar_companion_mobile_runtime,
+)
+from mente_laylay.integracao.conversas_mobile import (
+    criar_conversas_mobile_runtime as _criar_conversas_mobile_runtime,
 )
 from mente_laylay.integracao.executor_testes_dev import (
     criar_executor_testes_dev_runtime as _criar_executor_testes_dev_runtime,
@@ -907,15 +917,10 @@ from youtube_transcript_api import YouTubeTranscriptApi
 pyautogui.FAILSAFE = True
 pyautogui.PAUSE = 0.5
 
-try:
-    from AppOpener import open as open_app
-    from AppOpener import give_appnames as _listar_apps_instalados_appopener
-    APP_OPENER_AVAILABLE = True
+if callable(_listar_apps_instalados_appopener):
     print("✅ AppOpener carregado — abertura rápida de programas ativada!")
-except ImportError:
-    APP_OPENER_AVAILABLE = False
-    _listar_apps_instalados_appopener = lambda: ()
-    print("⚠️ AppOpener não encontrado. Instale com: pip install AppOpener")
+else:
+    print("⚠️ Catálogo do AppOpener indisponível. A Laylay continua usando as outras rotas do Windows.")
 
 _ws_transport_runtime = _criar_websocket_transport_runtime_mente()
 
@@ -1659,9 +1664,7 @@ _eh_alvo_site_web = _ambiente_navegacao_runtime.eh_alvo_site_web
 _contexto_aponta_site_web = _ambiente_navegacao_runtime.contexto_aponta_site_web
 _catalogo_aplicativos_runtime = _criar_catalogo_aplicativos_runtime(
     apps_map=APPS_MAP,
-    nomes_instalados_getter=(
-        _listar_apps_instalados_appopener if APP_OPENER_AVAILABLE else None
-    ),
+    nomes_instalados_getter=_listar_apps_instalados_appopener,
 )
 _validar_alvo_app_consulta = _catalogo_aplicativos_runtime.validar
 
@@ -4283,6 +4286,37 @@ def main():
         )
     _auditar_saude_mente()
     resultado_inicializacao = _composicao_servicos_runtime.iniciar(_inicializacao_runtime)
+    if configuracao_roteiro is None:
+        chat_mobile = _criar_chat_mobile_runtime(
+            modelo=_registro_modelo_llm_runtime,
+            pasta_memoria=PASTA_MEMORIA,
+            stop_event=_servicos_background_runtime.evento_parada,
+            registrar_falha=_observabilidade_mente_runtime.relatar_falha,
+        )
+        if chat_mobile is not None:
+            _servicos_background_runtime.iniciar_varios({"Laylay-Chat-Mobile": chat_mobile.executar})
+        companion_mobile = _criar_companion_mobile_runtime(
+            pasta_memoria=PASTA_MEMORIA,
+            musica_getter=_dashboard_terminal_runtime.snapshot_musica_companion,
+            casa_getter=_dashboard_terminal_runtime.snapshot_iot,
+            video_getter=lambda: dict(playlist_state.get("player") or {}),
+            stop_event=_servicos_background_runtime.evento_parada,
+            registrar_falha=_observabilidade_mente_runtime.relatar_falha,
+        )
+        if companion_mobile is not None:
+            _servicos_background_runtime.iniciar_varios({
+                "Laylay-Companion-Mobile": companion_mobile.executar,
+            })
+        conversas_mobile = _criar_conversas_mobile_runtime(
+            pasta_memoria=PASTA_MEMORIA, gerenciador=_gerenciador_conversas_runtime,
+            stop_event=_servicos_background_runtime.evento_parada,
+            registrar_falha=_observabilidade_mente_runtime.relatar_falha,
+            publicar_conversas=_desktop_bridge_runtime.publicar_sincronizacao_conversas,
+        )
+        if conversas_mobile is not None:
+            _servicos_background_runtime.iniciar_varios({
+                "Laylay-Conversas-Mobile": conversas_mobile.executar,
+            })
     nome_observador_clipboard = "Laylay-Observador-Área-Transferência"
     ativos_background = set(_servicos_background_runtime.ativos())
     if nome_observador_clipboard not in ativos_background:

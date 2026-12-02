@@ -16,6 +16,8 @@
 #include <lwip/sockets.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <esp_random.h>
+#include <mbedtls/md.h>
 #endif
 
 // Um endpoint controla a sessão; conexão/autenticação não autorizam movimento.
@@ -31,6 +33,13 @@ struct ConfigWifi {
   char ssid[33], senha[64], token[65];
 };
 ConfigWifi configWifi = {};
+struct PerfisWifi {
+  uint32_t versao, total, preferido;
+  ConfigWifi redes[2];
+};
+PerfisWifi perfisWifi = {};
+uint32_t indiceWifi = 0, inicioProvisionamentoWifi = 0;
+bool provisionandoWifi = false;
 // Configuração independente: preservar o formato NVS existente de credenciais.
 struct ConfigIpWifi {
   uint32_t versao, ip, gateway, mascara;
@@ -85,6 +94,7 @@ bool tentativaWifiIniciada = false;
 #if LAYLAY_WIFI
 int servidorFd = -1, clienteFd = -1;
 bool mdnsIniciado = false;
+char nonceClienteWifi[33] = "", nonceServidorWifi[33] = "";
 std::atomic<unsigned int> motivoDesconexaoWifi{0};
 // Diagnostic scan of the configured SSID only, with no session or motor.
 enum class EstadoSondaWifi { OCIOSA, PREPARANDO, BUSCANDO, PRONTA, AUSENTE, FALHA };
@@ -106,6 +116,7 @@ void fecharClienteWifi() {
   if (donoControle == OrigemControle::TCP) invalidarSessao();
 #if LAYLAY_WIFI
   if (clienteFd >= 0) { close(clienteFd); clienteFd = -1; }
+  nonceClienteWifi[0] = nonceServidorWifi[0] = 0;
 #endif
   tcpAutenticado = tcpClientePresente = tcpTinhaSessao = false;
   tamanhoLinhaTcp = tamanhoSaidaTcp = 0;
@@ -170,30 +181,61 @@ bool configWifiValida(const ConfigWifi &config) {
       && config.ssid[0] && memchr(config.senha, 0, sizeof(config.senha))
       && memchr(config.token, 0, sizeof(config.token)) && tokenWifiValido(config.token);
 }
-bool salvarConfigWifi(const ConfigWifi &config) {
+bool perfisWifiValidos(const PerfisWifi &perfis) {
+  if (perfis.versao != 1 || perfis.total < 1 || perfis.total > 2
+      || perfis.preferido >= perfis.total || !configWifiValida(perfis.redes[0])) return false;
+  return perfis.total == 1 || (configWifiValida(perfis.redes[1])
+      && strcmp(perfis.redes[0].ssid, perfis.redes[1].ssid)
+      && !strcmp(perfis.redes[0].token, perfis.redes[1].token));
+}
+void selecionarPerfilWifi(uint32_t indice) {
+  indiceWifi = indice;
+  configWifi = perfisWifi.redes[indice];
+  wifiConfigurado = true;
+}
+bool salvarPerfisWifi(const PerfisWifi &perfis) {
 #if LAYLAY_WIFI
   Preferences preferencias;
   if (!preferencias.begin("laylay-wifi", false)) return false;
-  bool salvo = preferencias.putBytes("rede", &config, sizeof(config)) == sizeof(config);
+  bool salvo = preferencias.putBytes("redes", &perfis, sizeof(perfis)) == sizeof(perfis);
   preferencias.end(); return salvo;
 #else
-  (void)config; return true; // Porta de persistência ausente somente no host.
+  (void)perfis; return true; // Porta de persistência ausente somente no host.
 #endif
 }
 void carregarConfigWifi() {
 #if LAYLAY_WIFI
   Preferences preferencias;
   if (!preferencias.begin("laylay-wifi", true)) return;
-  ConfigWifi candidata = {};
-  if (preferencias.getBytesLength("rede") == sizeof(candidata)
-      && preferencias.getBytes("rede", &candidata, sizeof(candidata)) == sizeof(candidata)
-      && configWifiValida(candidata)) { configWifi = candidata; wifiConfigurado = true; }
+  PerfisWifi salvos = {};
+  if (preferencias.getBytesLength("redes") == sizeof(salvos)
+      && preferencias.getBytes("redes", &salvos, sizeof(salvos)) == sizeof(salvos)
+      && perfisWifiValidos(salvos)) {
+    perfisWifi = salvos;
+    selecionarPerfilWifi(salvos.preferido);
+  } else {
+    ConfigWifi legado = {};
+    if (preferencias.getBytesLength("rede") == sizeof(legado)
+        && preferencias.getBytes("rede", &legado, sizeof(legado)) == sizeof(legado)
+        && configWifiValida(legado)) {
+      perfisWifi = {1, 1, 0, {legado, {}}};
+      selecionarPerfilWifi(0);
+    }
+  }
   ConfigIpWifi endereco = {};
   if (preferencias.getBytesLength("endereco") == sizeof(endereco)
       && preferencias.getBytes("endereco", &endereco, sizeof(endereco)) == sizeof(endereco)
       && configIpWifiValida(endereco)) configIpWifi = endereco;
   preferencias.end();
 #endif
+}
+bool alternarPerfilWifiNaRetentativa(uint32_t agora) {
+  // O configurador USB observa por 65 s e deve receber o IP apenas da rede solicitada.
+  if (provisionandoWifi && agora - inicioProvisionamentoWifi < 70000) return false;
+  provisionandoWifi = false;
+  if (perfisWifi.total < 2 || !tentativaWifiIniciada) return false;
+  selecionarPerfilWifi((indiceWifi + 1) % perfisWifi.total);
+  return true;
 }
 void reiniciarWifi() {
   invalidarSessao(); fecharClienteWifi();
@@ -313,16 +355,78 @@ bool processarConfiguracaoWifi(const char *entrada, OrigemControle origem) {
   }
   candidata.versao = 1;
   for (size_t i = 0; i < 64; ++i) candidata.token[i] = "0123456789abcdef"[valorHex(campos[4][i])];
+  PerfisWifi novos = perfisWifi;
+  uint32_t indice = 0;
+  while (indice < novos.total && strcmp(novos.redes[indice].ssid, candidata.ssid)) ++indice;
+  if (indice == 2) { responderLinha("ERROR 1 WIFI_PERFIS_CHEIOS"); return true; }
+  novos.versao = 1;
+  if (indice == novos.total) ++novos.total;
+  novos.preferido = indice;
+  novos.redes[indice] = candidata;
+  // O token autentica o corpo em qualquer rede, inclusive após troca explícita pela USB.
+  for (uint32_t i = 0; i < novos.total; ++i)
+    memcpy(novos.redes[i].token, candidata.token, sizeof(candidata.token));
   // Provisionamento é operação local USB; nunca ocorre com ponte energizada.
   reiniciarWifi();
-  if (!salvarConfigWifi(candidata)) { responderLinha("ERROR 1 WIFI_PERSISTENCIA"); return true; }
-  configWifi = candidata; wifiConfigurado = true;
+  if (!salvarPerfisWifi(novos)) { responderLinha("ERROR 1 WIFI_PERSISTENCIA"); return true; }
+  perfisWifi = novos;
+  selecionarPerfilWifi(indice);
+  inicioProvisionamentoWifi = millis();
+  provisionandoWifi = true;
   responderLinha("WIFI_CONFIGURED 1"); return true;
 }
+
+#if LAYLAY_WIFI
+void hexDescobertaWifi(const uint8_t *bytes, size_t tamanho, char *saida) {
+  constexpr char digitos[] = "0123456789abcdef";
+  for (size_t i = 0; i < tamanho; ++i) {
+    saida[2*i] = digitos[bytes[i] >> 4];
+    saida[2*i+1] = digitos[bytes[i] & 15];
+  }
+  saida[2*tamanho] = 0;
+}
+
+bool provaDescobertaWifi(char papel, char *saida) {
+  char mensagem[80];
+  snprintf(mensagem, sizeof(mensagem), "WIFI:%c:%s:%s", papel, nonceClienteWifi, nonceServidorWifi);
+  uint8_t hash[32];
+  if (mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
+      reinterpret_cast<const uint8_t *>(configWifi.token), 64,
+      reinterpret_cast<const uint8_t *>(mensagem), strlen(mensagem), hash)) return false;
+  hexDescobertaWifi(hash, sizeof(hash), saida);
+  return true;
+}
+#endif
 
 void processarLinhaTcp(const char *entrada) {
   if (!tcpClientePresente) return;
   if (!tcpAutenticado) {
+#if LAYLAY_WIFI
+    if (wifiConfigurado && !nonceClienteWifi[0] && !strncmp(entrada, "WIFI_HELLO 1 ", 13)
+        && strlen(entrada+13)==32 && strspn(entrada+13,"0123456789abcdef")==32) {
+      strcpy(nonceClienteWifi, entrada+13);
+      uint8_t bytes[16];
+      esp_fill_random(bytes, sizeof(bytes));
+      hexDescobertaWifi(bytes, sizeof(bytes), nonceServidorWifi);
+      char prova[65], resposta[116];
+      if (!provaDescobertaWifi('S', prova)) { fecharClienteWifi(); return; }
+      snprintf(resposta, sizeof(resposta), "WIFI_CHALLENGE 1 %s %s\n", nonceServidorWifi, prova);
+      enfileirarRespostaWifi(resposta);
+      return;
+    }
+    if (nonceClienteWifi[0]) {
+      char prova[65];
+      if (strncmp(entrada, "WIFI_AUTH 1 ", 12) || strlen(entrada+12)!=64
+          || !provaDescobertaWifi('C', prova)) { fecharClienteWifi(); return; }
+      unsigned diferenca=0;
+      for (size_t i=0; i<64; ++i) diferenca |= unsigned(entrada[12+i]^prova[i]);
+      if (diferenca) { fecharClienteWifi(); return; }
+      tcpAutenticado = true;
+      inicioClienteTcp = millis();
+      enfileirarRespostaWifi("AUTH_OK 1\n");
+      return;
+    }
+#endif
     char pacote[128]; char *campos[3];
     bool valido = wifiConfigurado && separarCamposWifi(entrada, pacote, sizeof(pacote), campos, 3)
                && !strcmp(campos[0], "AUTH") && !strcmp(campos[1], "1") && tokenWifiValido(campos[2]);
@@ -385,9 +489,10 @@ void atualizarWifi() {
     if (!sondaWifiAtiva()) { tentativaWifiIniciada = false; wifiConectando = false; }
     return;
   }
-  bool conectadoAgora = WiFi.status() == WL_CONNECTED;
+  bool conectadoAgora = WiFi.status() == WL_CONNECTED && WiFi.SSID() == configWifi.ssid;
   if (!conectadoAgora) {
     if (wifiConectado) {
+      tentativaWifiIniciada = false;
       fecharClienteWifi();
       if (servidorFd >= 0) { close(servidorFd); servidorFd = -1; }
       if (mdnsIniciado) { MDNS.end(); mdnsIniciado = false; }
@@ -397,6 +502,7 @@ void atualizarWifi() {
     if (!tentativaWifiIniciada || agora - ultimaTentativaWifi >= 15000) {
       // Inicialização da pilha nunca compete com um pulso. USB permanece utilizável.
       if (motorEmUso()) return;
+      if (alternarPerfilWifiNaRetentativa(agora)) WiFi.disconnect(false, false);
       ultimaTentativaWifi = agora; tentativaWifiIniciada = wifiConectando = true;
       WiFi.mode(WIFI_STA); WiFi.setHostname("laylay-corpo"); WiFi.setAutoReconnect(false);
       auto ipv4 = [](uint32_t valor) {

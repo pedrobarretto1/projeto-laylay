@@ -461,8 +461,11 @@ class DashboardTerminalRuntime:
         ):
             retrato["status"] = "partial"
 
+    def snapshot_iot(self) -> dict[str, Any]:
+        return self._iot(float(self.clock()))
+
     def _iot(self, agora: float) -> dict[str, Any]:
-        """Projeta somente o catálogo IoT; estado e execução ficam fora do P0."""
+        """Projeta o catálogo e as observações existentes sem consultar dispositivos."""
         if not callable(self.iot_getter):
             return deepcopy(_retrato_inicial()["iot"])
         bruto = dict(self.iot_getter() or {})
@@ -551,8 +554,12 @@ class DashboardTerminalRuntime:
             "observed_at": agora,
         }
 
+    def snapshot_musica_companion(self) -> dict[str, Any]:
+        return self._musica(float(self.clock()), somente_retrato=True)
+
     def _musica(
         self, agora: float, iot: Mapping[str, Any] | None = None,
+        *, somente_retrato: bool = False,
     ) -> dict[str, Any]:
         if not callable(self.musica_getter):
             return deepcopy(_retrato_inicial()["music"])
@@ -626,6 +633,28 @@ class DashboardTerminalRuntime:
                 catalogo_disponivel = True
             except Exception:
                 catalogo = []
+        expirado = idade > 30.0
+        retrato = {
+            "title": "" if expirado else titulo,
+            "channel": "" if expirado else _texto(player.get("channel"), 120),
+            "video_id": "" if expirado else video_id,
+            "state": "unavailable" if expirado else estado,
+            "position_seconds": 0.0 if expirado else (_numero(
+                player.get("position_seconds"), minimo=0, maximo=86_400,
+            ) or 0.0),
+            "duration_seconds": 0.0 if expirado else (_numero(
+                player.get("duration_seconds"), minimo=0, maximo=86_400,
+            ) or 0.0),
+            "observed_at": observado if idade <= 30.0 else 0.0,
+            "catalog": catalogo,
+            "catalog_available": catalogo_disponivel,
+            "catalog_observed_at": agora if catalogo_disponivel else 0.0,
+        }
+        if somente_retrato:
+            if player.get("is_ad") is not False or player.get("video_id") != video_id:
+                retrato["video_id"] = ""
+            retrato["_source_observed_at"] = player.get("_source_observed_at")
+            return retrato
         try:
             capacidade_playlist = (
                 dict(self.capacidade_getter("PLAYLIST_PLAY") or {})
@@ -765,7 +794,6 @@ class DashboardTerminalRuntime:
                 fila_observada = agora
                 fila_fonte = "laylay_playlist"
         idade_fila = agora - fila_observada if fila_observada > 0 else float("inf")
-        expirado = idade > 30.0
         nome_playlist = _texto(
             bruto.get("playlist") or bruto.get("name")
             or bruto.get("playlist_ativa"), 100,
@@ -809,17 +837,8 @@ class DashboardTerminalRuntime:
                 letras["source"] = "lrclib"
                 letras["observed_at"] = agora
         return {
-            "title": "" if expirado else titulo,
-            "channel": "" if expirado else _texto(player.get("channel"), 120),
-            "video_id": "" if expirado else video_id,
+            **retrato,
             "artwork_url": "" if expirado else artwork_url,
-            "state": "unavailable" if expirado else estado,
-            "position_seconds": 0.0 if expirado else (_numero(
-                player.get("position_seconds"), minimo=0, maximo=86_400,
-            ) or 0.0),
-            "duration_seconds": 0.0 if expirado else (_numero(
-                player.get("duration_seconds"), minimo=0, maximo=86_400,
-            ) or 0.0),
             "playlist": nome_playlist,
             "controls_available": controles,
             "volume_percent": volume_sistema,
@@ -858,11 +877,7 @@ class DashboardTerminalRuntime:
                 else "stale" if observado > 0 and idade <= 30.0
                 else "unavailable"
             ),
-            "observed_at": observado if idade <= 30.0 else 0.0,
-            "catalog": catalogo,
-            "catalog_available": catalogo_disponivel,
             "catalog_play_available": tocar_playlist_disponivel,
-            "catalog_observed_at": agora if catalogo_disponivel else 0.0,
             "queue": fila if idade_fila <= 30.0 else [],
             "queue_source": fila_fonte if fila and idade_fila <= 30.0 else "",
             "queue_freshness": (

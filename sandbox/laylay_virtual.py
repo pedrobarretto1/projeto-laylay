@@ -7,6 +7,9 @@ from pathlib import Path
 import runpy
 from typing import Any
 
+PAUSAS_EXPLORACAO_S = (2.2, 2.3, 2.5, 2.2)
+ORCAMENTO_EXPLORACAO_MS_60S = 36000
+
 
 def _espaco_medido_para_passear(diagnostico: Mapping[str, Any]) -> bool:
     sensores = diagnostico.get("sensores") or {}
@@ -36,7 +39,6 @@ def perfil_passeio_virtual(ambiente: Mapping[str, str]) -> Iterator[None]:
     from mente_laylay.cognicao import decisao_corporal
     from mente_laylay.integracao.configuracao_aplicacao import ConfiguracaoAplicacaoRuntime
 
-    gesto = companhia_corporal.GestoCorporal
     passeios_anteriores = companhia_corporal.PASSEIOS
     pausas_anteriores = companhia_corporal.PAUSAS_PASSEIO_S
     perfil_anterior = ConfiguracaoAplicacaoRuntime.perfil_corporal
@@ -47,10 +49,14 @@ def perfil_passeio_virtual(ambiente: Mapping[str, str]) -> Iterator[None]:
     def perfil_da_bancada(_configuracao: ConfiguracaoAplicacaoRuntime) -> str:
         return "bancada"
 
-    def ritmo_da_bancada(self, concessao, diagnostico):
-        ritmo = ritmo_anterior(self, concessao, diagnostico)
+    def ritmo_da_bancada(self, concessao, diagnostico, *, passeio_chao, bloqueio_passeio):
+        ritmo = ritmo_anterior(self, concessao, diagnostico,
+                              passeio_chao=passeio_chao, bloqueio_passeio=bloqueio_passeio)
         if diagnostico.get("transporte") == "simulado" and self._canal_permitido(diagnostico):
             ritmo["espaco_medido_na_bancada"] = _espaco_medido_para_passear(diagnostico)
+            passeios = companhia_corporal.PASSEIOS
+            proximo = passeios[self._passeios % len(passeios)]
+            ritmo["duracao_proximo_passeio_ms"] = sum(ms for _, _, ms in proximo.movimentos)
             if not ritmo["primeira_iniciativa"]:
                 ritmo["pausa_original_s"] = pausas_anteriores[self._passeios % len(pausas_anteriores)]
         return ritmo
@@ -58,9 +64,13 @@ def perfil_passeio_virtual(ambiente: Mapping[str, str]) -> Iterator[None]:
     def decidir_ritmo_da_bancada(ritmo, emocao, nivel, agora):
         # A cognição só chega aqui depois de avaliar o turno, as proteções e
         # o repouso agendado. O executor ainda exige a concessão e os receipts.
-        if ritmo.get("espaco_medido_na_bancada") is True and ritmo.get("motor_ms_60s", 0) < 6000:
-            return decisao_corporal.IntencaoCorporal("explorar", "passeio_virtual_com_espaco", 30,
-                                                     emocao, nivel, True)
+        if ritmo.get("espaco_medido_na_bancada") is True:
+            carga = ritmo["motor_ms_60s"] + ritmo["duracao_proximo_passeio_ms"]
+            if carga <= ORCAMENTO_EXPLORACAO_MS_60S:
+                return decisao_corporal.IntencaoCorporal("explorar", "passeio_virtual_com_espaco", 30,
+                                                         emocao, nivel, True)
+            return decisao_corporal.IntencaoCorporal("descansar", "orcamento_de_movimento_virtual", 30,
+                                                     emocao, nivel)
         if (ritmo.get("motor_ms_60s", 0) < 20000
                 and ritmo.get("tempo_sem_gesto_s", 0) < ritmo.get("pausa_original_s", 0)):
             return decisao_corporal.IntencaoCorporal("descansar", "intervalo_normal_de_passeio", 30,
@@ -70,13 +80,8 @@ def perfil_passeio_virtual(ambiente: Mapping[str, str]) -> Iterator[None]:
     ConfiguracaoAplicacaoRuntime.perfil_corporal = perfil_da_bancada
     companhia._ritmo_corporal = ritmo_da_bancada
     decisao_corporal._decidir_ritmo = decidir_ritmo_da_bancada
-    companhia_corporal.PAUSAS_PASSEIO_S = (28, 18, 38, 24)
-    companhia_corporal.PASSEIOS = (
-        gesto("passeio_avanco", 80, ((100, 100, 440),) * 3 + ((-100, 100, 160),), 100),
-        gesto("passeio_curva_direita", 80, ((200, 0, 340), (100, 100, 500)), 100),
-        gesto("passeio_curva_esquerda", 80, ((0, 200, 340), (100, 100, 500)), 100),
-        gesto("passeio_olhar", 80, ((-100, 100, 220), (100, -100, 120)), 120),
-    )
+    companhia_corporal.PAUSAS_PASSEIO_S = PAUSAS_EXPLORACAO_S
+    companhia_corporal.PASSEIOS = companhia_corporal.PASSEIOS_EXPLORACAO
     try:
         yield
     finally:

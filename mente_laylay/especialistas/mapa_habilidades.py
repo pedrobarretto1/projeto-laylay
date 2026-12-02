@@ -1081,9 +1081,15 @@ class MapaHabilidadesRuntime:
                 estado_modo += " Escolho variantes com meu histórico recente e preferências aprendidas para reduzir repetição."
             if modo.get("perfil_corporal") == "rodas_suspensas":
                 estado_modo += " O perfil atual é rodas suspensas; a intenção corporal usa minha atividade no PC e emoção causal."
+            if modo.get("perfil_corporal") == "exploracao_chao":
+                estado_modo += (" No perfil de exploração no chão, faço retas e curvas com as duas rodas para frente "
+                                "quando o sensor frontal confirma espaço e a IMU está estável. "
+                                "O perfil é para chão em área delimitada e não comprova distância percorrida.")
             estado_modo += " O passeio espontâneo está ativo." if modo.get("passeio_ativado") is True else " O passeio espontâneo está desativado agora."
             if modo.get("ativacao_automatica_ao_iniciar") is True:
-                estado_modo += " A preferência salva ativa companhia na bancada ao iniciar pela USB."
+                estado_modo += (" A preferência salva ativa a companhia na próxima abertura se o corpo estiver pronto."
+                                if modo.get("perfil_corporal") == "exploracao_chao"
+                                else " A preferência salva ativa companhia na bancada ao iniciar pela USB.")
                 estado_modo += ((" O passeio também inicia automaticamente na plataforma de rodas suspensas."
                                 if modo.get("perfil_corporal") == "rodas_suspensas" else " O passeio também inicia automaticamente na área com barreiras.") if modo.get("passeio_automatico_ao_iniciar") is True
                                 else " O passeio exige ativação própria.")

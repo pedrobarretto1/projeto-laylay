@@ -128,7 +128,7 @@ class VisorStreaming(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setMinimumSize(240, 150)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setAccessibleName("Vídeo espelhado do navegador")
         self.imagem = QImage()
 
@@ -153,16 +153,16 @@ class VisorStreaming(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         moldura = QPainterPath()
         moldura.addRoundedRect(QRectF(self.rect()), 16, 16)
         painter.fillPath(moldura, QColor("#080B12"))
         painter.setClipPath(moldura)
         if self.imagem.isNull():
             painter.setPen(QColor("#8993AB"))
-            painter.drawText(self.rect(), Qt.AlignCenter, "▷\n\nSeu próximo vídeo começa aqui")
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "▷\n\nSeu próximo vídeo começa aqui")
             return
-        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.drawImage(self._destino(), self.imagem, self._origem())
 
 
@@ -226,9 +226,9 @@ class PaginaStreaming(QWidget):
         origem.setSpacing(8)
         self.janelas = QComboBox()
         self.janelas.setMinimumWidth(140)
-        self.janelas.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.janelas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.janelas.setAccessibleName("Vídeo encontrado no navegador")
-        self.janelas.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.janelas.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.janelas.setMinimumContentsLength(15)
         self.atualizar = QPushButton("Atualizar")
         self.transmitir = QPushButton("Transmitir")
@@ -239,7 +239,7 @@ class PaginaStreaming(QWidget):
         raiz.addLayout(origem)
         self.estado = QLabel()
         self.estado.setWordWrap(True)
-        self.estado.setTextFormat(Qt.PlainText)
+        self.estado.setTextFormat(Qt.TextFormat.PlainText)
         raiz.addWidget(self.estado)
         self.visor = VisorStreaming(self)
         self._visor_layout = QVBoxLayout()
@@ -273,7 +273,7 @@ class PaginaStreaming(QWidget):
         self.extensao.setAccessibleName('Atualizar extensão da Laylay')
         self.extensao.setToolTip("chrome://extensions → Recarregar a extensão Laylay existente")
         self.extensao.clicked.connect(self.abrir_extensao)
-        raiz.addWidget(self.extensao, 0, Qt.AlignLeft)
+        raiz.addWidget(self.extensao, 0, Qt.AlignmentFlag.AlignLeft)
         self.atualizar.clicked.connect(self.atualizar_janelas)
         self.transmitir.clicked.connect(self.iniciar)
         self.parar.clicked.connect(self.encerrar)
@@ -300,7 +300,7 @@ class PaginaStreaming(QWidget):
         self._ajustar_layout_responsivo()
 
     def eventFilter(self, objeto, evento) -> bool:  # noqa: N802
-        if self._host_rolagem is not None and objeto is self._host_rolagem.viewport() and evento.type() == QEvent.Resize:
+        if self._host_rolagem is not None and objeto is self._host_rolagem.viewport() and evento.type() == QEvent.Type.Resize:
             self._ajustar_layout_responsivo(evento.size().width())
         return super().eventFilter(objeto, evento)
 
@@ -309,7 +309,7 @@ class PaginaStreaming(QWidget):
         # ele impedia a página de ficar estreita e, portanto, de trocar direção.
         if largura is None:
             largura = self._host_rolagem.viewport().width() if self._host_rolagem is not None else self.width()
-        direcao = QBoxLayout.TopToBottom if largura < 620 else QBoxLayout.LeftToRight
+        direcao = QBoxLayout.Direction.TopToBottom if largura < 620 else QBoxLayout.Direction.LeftToRight
         rotulo_extensao = 'Atualizar extensão' if largura < 620 else 'Atualizar extensão da Laylay'
         if self.extensao.text() != rotulo_extensao:
             self.extensao.setText(rotulo_extensao)
@@ -326,7 +326,7 @@ class PaginaStreaming(QWidget):
         self._host_ampliado = ativo
         self._atalho_integrado.setEnabled(ativo)
         if ativo:
-            self._visibilidade_integrada = [(w, not w.isHidden()) for w in self.findChildren(QWidget, options=Qt.FindDirectChildrenOnly) if w is not self.visor]
+            self._visibilidade_integrada = [(w, not w.isHidden()) for w in self.findChildren(QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly) if w is not self.visor]
             for widget, _visivel in self._visibilidade_integrada:
                 widget.hide()
         else:
@@ -354,7 +354,7 @@ class PaginaStreaming(QWidget):
             for i, fonte in enumerate(self._janelas):
                 rotulo = f"{'▶' if fonte.reproduzindo else 'Ⅱ'} {fonte.titulo} · {fonte.rotulo}"
                 self.janelas.addItem(rotulo)
-                self.janelas.setItemData(i, rotulo, Qt.ToolTipRole)
+                self.janelas.setItemData(i, rotulo, Qt.ItemDataRole.ToolTipRole)
             self.janelas.setCurrentIndex(-1)
             for i, fonte in enumerate(self._janelas):
                 if fonte.chave == escolhida:
@@ -466,7 +466,7 @@ class PaginaStreaming(QWidget):
         self._visor_layout.removeWidget(self.visor)
         layout.addWidget(self.visor)
         dica = QLabel("Esc para voltar à aba · Reprodução e áudio no navegador")
-        dica.setAlignment(Qt.AlignCenter)
+        dica.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(dica)
         QShortcut(QKeySequence("Escape"), popup, activated=popup.close)
         popup.finished.connect(self._restaurar_player)

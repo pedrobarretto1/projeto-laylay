@@ -196,7 +196,9 @@ class ClienteLLMRuntime:
             texto = executar_chat_llm(
                 data,
                 post_chat=self.post_chat,
-                interpretar_payload=lambda payload: interpretar_payload_llm(payload, log=self.log),
+                interpretar_payload=lambda payload: interpretar_payload_llm(
+                    payload, log=self.log, somente_texto=requisicao.somente_texto,
+                ),
                 api_key=os.environ.get("OPENROUTER_API_KEY") or self.api_key,
                 http_referer=self.http_referer,
                 app_title=self.app_title,
@@ -204,6 +206,7 @@ class ClienteLLMRuntime:
                 timeout=timeout,
                 log=self.log,
                 registrar_falha=self.registrar_falha,
+                somente_texto=requisicao.somente_texto,
             )
             sucesso = not eh_estado_tecnico_llm(texto)
             if sucesso:

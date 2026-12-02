@@ -2076,6 +2076,12 @@ class DesktopBridgeRuntime:
             ),
         })
 
+    def publicar_sincronizacao_conversas(self) -> bool:
+        return self._publicar({
+            "type": "conversations_state", "action": "sync", "success": True,
+            "conversations": self._retrato_conversas(incluir_mensagens=True),
+        })
+
     def _atender(self, cliente: socket.socket) -> None:
         # ``socket.makefile().readline()`` pode deixar o buffer interno
         # inutilizável depois de um timeout no Windows. O protocolo já é

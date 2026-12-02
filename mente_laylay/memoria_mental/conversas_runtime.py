@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import re
+import sqlite3
 from typing import Any, Callable, Dict, Mapping, Sequence
 
 from mente_laylay.memoria_mental.estado_continuidades import (
@@ -391,6 +392,31 @@ class GerenciadorConversasRuntime:
 
     def renomear(self, conversa_id: str, titulo: str) -> bool:
         return bool(self.memoria_sqlite.renomear_conversa(conversa_id, titulo))
+
+    def sincronizar_conversa_mobile(
+        self, conversa_id: str, titulo: str, mensagens: Sequence[Mapping[str, Any]],
+        *, renomear: bool = False,
+    ) -> bool:
+        """Materializa a réplica no mesmo chat, sem mudar a conversa ativa."""
+        with self._lock:
+            conversa = self.memoria_sqlite.carregar_conversa(conversa_id)
+            criada = False
+            if conversa is None:
+                try:
+                    conversa = self.memoria_sqlite.criar_conversa(
+                        conversa_id=conversa_id, titulo=titulo, ativar=False,
+                        mensagens=[{"role": "system", "content": self.base_system_prompt}],
+                    )
+                except sqlite3.IntegrityError:
+                    return False  # Identidade reservada por exclusão local.
+                criada = True
+            existentes = self.mensagens(conversa_id)
+            ids = {m.get("mobile_sync_id") for m in existentes}
+            novas = [dict(m) for m in mensagens if m["mobile_sync_id"] not in ids]
+            if novas and not self.substituir_mensagens([*existentes, *novas], conversa_id):
+                raise RuntimeError("recebimento local não confirmado")
+            mudou_titulo = bool(renomear and conversa.get("titulo") != titulo and self.renomear(conversa_id, titulo))
+            return criada or bool(novas) or mudou_titulo
 
     def fixar(self, conversa_id: str, fixada: bool) -> bool:
         """Ordena um chat importante sem alterar seu contexto ou conteúdo."""

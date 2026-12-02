@@ -387,6 +387,7 @@ def filtrar_comandos_pelo_turno(
     contrato = dict(decisao) if isinstance(decisao, Mapping) else {}
     incoerencia = motivo_incoerencia_contratos_turno(leitura, planejamento, snapshot)
     com_procedencia = proposta_principal is not _PROPOSTA_NAO_INFORMADA
+    divergencia_ocorrencia = ""
     if com_procedencia:
         divergencia_ocorrencia = incoerencia or motivo_divergencia_ocorrencia_principal(
             proposta_principal, turno=leitura, plano=planejamento, retrato=snapshot,

@@ -95,6 +95,7 @@ _ATRIBUICAO_A_PERSONAGEM_NOMEADO = re.compile(
     r'(?:diz|disse|diria|responde|respondeu|responderia|pergunta|perguntou):\s*$',
     re.I,
 )
+_ALTERNATIVA_AUTORAL = re.compile(r'\s+Ou(?:\s+então)?\s*[,\u003a]', re.I)
 
 
 def _voz_da_autora(texto: str) -> str:
@@ -161,3 +162,19 @@ def remover_trechos_de_realidade_inventada(fala: str) -> str:
         if not detectar_experiencia_pessoal_inventada(parte)
     ]
     return " ".join(mantidas).strip()
+
+
+def destacar_alternativa_autoral_conferivel(fala: str, *, plano: Mapping[str, Any]) -> str:
+    """Recorta somente uma alternativa posterior com alegação pessoal indevida."""
+    from mente_laylay.cognicao.referencias_linguagem import intervalos_citados
+
+    citacoes = intervalos_citados(fala)
+    for alternativa in _ALTERNATIVA_AUTORAL.finditer(fala):
+        if any(inicio <= alternativa.start() < fim for inicio, fim in citacoes):
+            continue
+        nucleo = fala[:alternativa.start()].rstrip()
+        if (citacoes and citacoes[0][1] <= len(nucleo)
+                and not detectar_experiencia_pessoal_inventada(nucleo, plano=plano)
+                and detectar_experiencia_pessoal_inventada(fala[alternativa.start():], plano=plano)):
+            return nucleo
+    return ""

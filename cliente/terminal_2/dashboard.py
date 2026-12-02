@@ -52,7 +52,7 @@ class ChipEstado(QFrame):
     def __init__(self, titulo: str, valor: str = "Aguardando") -> None:
         super().__init__()
         self.setObjectName("statusChip")
-        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(13, 8, 13, 8)
         layout.setSpacing(7)
@@ -159,7 +159,7 @@ def _linha_valor(rotulo: str, valor: str = "—") -> tuple[QWidget, QLabel]:
     nome.setObjectName("dashboardMetricLabel")
     dado = QLabel(valor)
     dado.setObjectName("dashboardMetricValue")
-    dado.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+    dado.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
     layout.addWidget(nome)
     layout.addStretch()
     layout.addWidget(dado)
@@ -337,7 +337,7 @@ class PainelCentralInteligente(QFrame):
                 "memoryRecentIcon"
             )
             icone.setAlignment(
-                Qt.AlignCenter
+                Qt.AlignmentFlag.AlignCenter
             )
             icone.setFixedSize(
                 28, 28
@@ -374,7 +374,7 @@ class PainelCentralInteligente(QFrame):
             cartao_layout.addWidget(
                 icone,
                 0,
-                Qt.AlignTop,
+                Qt.AlignmentFlag.AlignTop,
             )
             cartao_layout.addLayout(
                 textos,
@@ -458,7 +458,7 @@ class PainelCentralInteligente(QFrame):
                 "activityRecentDot"
             )
             ponto.setAlignment(
-                Qt.AlignCenter
+                Qt.AlignmentFlag.AlignCenter
             )
             ponto.setFixedWidth(12)
 
@@ -473,7 +473,7 @@ class PainelCentralInteligente(QFrame):
                 "activityRecentTime"
             )
             horario.setAlignment(
-                Qt.AlignRight | Qt.AlignVCenter
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
             )
 
             linha_layout.addWidget(
@@ -1083,7 +1083,7 @@ class PainelLateralDashboard(QWidget):
         badge_linha.addWidget(
             self.musica_estado_badge,
             0,
-            Qt.AlignLeft,
+            Qt.AlignmentFlag.AlignLeft,
         )
         badge_linha.addStretch()
 
@@ -1282,7 +1282,7 @@ class PainelLateralDashboard(QWidget):
         rotinas_status.addWidget(
             self.rotinas_badge,
             0,
-            Qt.AlignLeft,
+            Qt.AlignmentFlag.AlignLeft,
         )
         rotinas_status.addStretch()
 
@@ -1333,7 +1333,7 @@ class PainelLateralDashboard(QWidget):
                 "railRoutineIcon"
             )
             icone.setAlignment(
-                Qt.AlignCenter
+                Qt.AlignmentFlag.AlignCenter
             )
             icone.setFixedSize(
                 24, 24
@@ -1363,7 +1363,7 @@ class PainelLateralDashboard(QWidget):
             linha_lay.addWidget(
                 icone,
                 0,
-                Qt.AlignTop,
+                Qt.AlignmentFlag.AlignTop,
             )
             linha_lay.addLayout(
                 textos,
@@ -1428,7 +1428,7 @@ class PainelLateralDashboard(QWidget):
             "unavailable",
         )
         self.jogo_icone.setAlignment(
-            Qt.AlignCenter
+            Qt.AlignmentFlag.AlignCenter
         )
         self.jogo_icone.setFixedSize(
             28, 28
@@ -1477,7 +1477,7 @@ class PainelLateralDashboard(QWidget):
         jogo_lay.addWidget(
             self.jogo_icone,
             0,
-            Qt.AlignTop,
+            Qt.AlignmentFlag.AlignTop,
         )
         jogo_lay.addLayout(
             jogo_textos,
@@ -1486,7 +1486,7 @@ class PainelLateralDashboard(QWidget):
         jogo_lay.addWidget(
             self.jogo_badge,
             0,
-            Qt.AlignTop,
+            Qt.AlignmentFlag.AlignTop,
         )
 
         jogo.layout_principal.addWidget(
@@ -2147,7 +2147,7 @@ class PaginaMusicaLegada(QWidget):
         cartao = CartaoDashboard("Player observado", subtitulo="extensão")
         self.capa = QLabel("♫")
         self.capa.setObjectName("musicArtwork")
-        self.capa.setAlignment(Qt.AlignCenter)
+        self.capa.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.capa.setFixedSize(176, 99)
         self._artwork_url = ""
         self._rede = QNetworkAccessManager(self)
@@ -2180,7 +2180,7 @@ class PaginaMusicaLegada(QWidget):
             )
             self.botoes[acao_id] = botao
             controles.addWidget(botao)
-        cartao.layout_principal.addWidget(self.capa, 0, Qt.AlignLeft)
+        cartao.layout_principal.addWidget(self.capa, 0, Qt.AlignmentFlag.AlignLeft)
         cartao.layout_principal.addWidget(self.titulo)
         cartao.layout_principal.addWidget(self.canal)
         cartao.layout_principal.addWidget(self.progresso)
@@ -2259,15 +2259,15 @@ class PaginaMusicaLegada(QWidget):
 
     def _capa_recebida(self, resposta: QNetworkReply) -> None:
         try:
-            if resposta.error() != QNetworkReply.NoError:
+            if resposta.error() != QNetworkReply.NetworkError.NoError:
                 return
             pixmap = QPixmap()
-            if pixmap.loadFromData(bytes(resposta.readAll())):
+            if pixmap.loadFromData(resposta.readAll().data()):
                 self.capa.setText("")
                 self.capa.setPixmap(
                     pixmap.scaled(
-                        self.capa.size(), Qt.KeepAspectRatioByExpanding,
-                        Qt.SmoothTransformation,
+                        self.capa.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                        Qt.TransformationMode.SmoothTransformation,
                     )
                 )
         finally:
@@ -2330,11 +2330,11 @@ class ArteCasaAutomacao(QWidget):
         self.setObjectName("automationHeroArt")
         self.setMinimumSize(230, 112)
         self.setMaximumSize(290, 132)
-        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
     def paintEvent(self, _event) -> None:  # noqa: N802 - contrato Qt
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         largura = float(self.width())
         altura = float(self.height())
 
@@ -2396,13 +2396,13 @@ class IconeDispositivoIoT(QWidget):
 
     def paintEvent(self, _event) -> None:  # noqa: N802 - contrato Qt
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         retangulo = QRectF(1, 1, self.width() - 2, self.height() - 2)
         painter.setPen(QPen(QColor("#7C3850"), 1.2))
         painter.setBrush(QColor("#281B23"))
         painter.drawRoundedRect(retangulo, 14, 14)
         cor = QColor("#FF6687" if self._ligado else "#A45368")
-        painter.setPen(QPen(cor, 2.0, Qt.SolidLine, Qt.RoundCap))
+        painter.setPen(QPen(cor, 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         painter.setBrush(QColor(cor.red(), cor.green(), cor.blue(), 72))
         centro = QPointF(self.width() / 2, self.height() / 2)
         if self._tipo.startswith("lampada"):
@@ -2488,7 +2488,7 @@ class CartaoDispositivoIoT(QFrame):
         self.estado.setObjectName("automationDeviceState")
         self.observacao = QLabel("Aguardando uma leitura confirmada")
         self.observacao.setObjectName("automationDeviceObservation")
-        self.observacao.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.observacao.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         estado_linha.addWidget(self.estado)
         estado_linha.addStretch()
         estado_linha.addWidget(self.observacao)
@@ -2507,7 +2507,7 @@ class CartaoDispositivoIoT(QFrame):
         brilho_cabecalho.addWidget(brilho_titulo)
         brilho_cabecalho.addStretch()
         brilho_cabecalho.addWidget(self.valor_brilho)
-        self.slider_brilho = QSlider(Qt.Horizontal)
+        self.slider_brilho = QSlider(Qt.Orientation.Horizontal)
         self.slider_brilho.setObjectName("automationBrightnessSlider")
         self.slider_brilho.setRange(1, 100)
         self.slider_brilho.setSingleStep(5)
@@ -2708,8 +2708,8 @@ class PaginaAutomacao(QWidget):
         self.rolagem = QScrollArea()
         self.rolagem.setObjectName("automationScroll")
         self.rolagem.setWidgetResizable(True)
-        self.rolagem.setFrameShape(QFrame.NoFrame)
-        self.rolagem.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.rolagem.setFrameShape(QFrame.Shape.NoFrame)
+        self.rolagem.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         conteudo = QWidget()
         conteudo.setObjectName("automationPageContent")
         layout = QVBoxLayout(conteudo)
@@ -2738,17 +2738,17 @@ class PaginaAutomacao(QWidget):
         hero_textos.addWidget(hero_descricao)
         hero_layout.addLayout(hero_textos, 1)
         self.hero_arte = ArteCasaAutomacao()
-        hero_layout.addWidget(self.hero_arte, 0, Qt.AlignRight | Qt.AlignVCenter)
+        hero_layout.addWidget(self.hero_arte, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
         self.iot_modo = QLabel("Estado aguardando")
         self.iot_modo.setObjectName("automationLiveBadge")
-        self.iot_modo.setAlignment(Qt.AlignCenter)
+        self.iot_modo.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.iot_atualizacao = QLabel("Sem retrato confirmado")
         self.iot_atualizacao.setObjectName("automationUpdated")
-        self.iot_atualizacao.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.iot_atualizacao.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(hero)
 
-        self.corpo = QBoxLayout(QBoxLayout.LeftToRight)
+        self.corpo = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.corpo.setContentsMargins(0, 0, 0, 0)
         self.corpo.setSpacing(14)
         principal = QWidget()
@@ -3033,7 +3033,7 @@ class PaginaAutomacao(QWidget):
 
         # O rail é contexto secundário: some antes de comprimir os controles.
         self.rail.setVisible(mostrar_rail)
-        self.corpo.setDirection(QBoxLayout.LeftToRight)
+        self.corpo.setDirection(QBoxLayout.Direction.LeftToRight)
         self.rail.setMinimumWidth(278 if mostrar_rail else 0)
         self.rail.setMaximumWidth(310 if mostrar_rail else 0)
 
@@ -3062,7 +3062,7 @@ class CartaoMemoria(QFrame):
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("memoryItem")
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
         self.setMinimumHeight(96)
         self._texto_busca = ""
 
@@ -3085,13 +3085,13 @@ class CartaoMemoria(QFrame):
         self.resumo = QLabel()
         self.resumo.setObjectName("memoryItemSummary")
         self.resumo.setWordWrap(True)
-        self.resumo.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.resumo.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.resumo)
 
         self.detalhe = QLabel()
         self.detalhe.setObjectName("memoryItemDetail")
         self.detalhe.setWordWrap(True)
-        self.detalhe.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.detalhe.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.detalhe)
 
     def aplicar(self, item: dict) -> None:
@@ -3129,14 +3129,14 @@ class PaginaMemoria(QWidget):
         self.rolagem = QScrollArea()
         self.rolagem.setObjectName("memoryScroll")
         self.rolagem.setWidgetResizable(True)
-        self.rolagem.setFrameShape(QFrame.NoFrame)
-        self.rolagem.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.rolagem.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
+        self.rolagem.setFrameShape(QFrame.Shape.NoFrame)
+        self.rolagem.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.rolagem.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
 
         self.conteudo = QWidget()
         self.conteudo.setObjectName("memoryPageContent")
         self.conteudo.setMaximumWidth(1380)
-        self.conteudo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.conteudo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.layout_principal = QVBoxLayout(self.conteudo)
         self.layout_principal.setContentsMargins(36, 30, 36, 40)
         self.layout_principal.setSpacing(14)
@@ -3460,7 +3460,7 @@ class RotuloElidido(QLabel):
 
         visivel = self.fontMetrics().elidedText(
             self._texto_completo,
-            Qt.ElideRight,
+            Qt.TextElideMode.ElideRight,
             largura,
         )
         QLabel.setText(self, visivel)
@@ -3496,7 +3496,7 @@ class LinhaResumoSistema(QFrame):
         )
         simbolo.setFixedSize(20, 20)
         simbolo.setAlignment(
-            Qt.AlignCenter
+            Qt.AlignmentFlag.AlignCenter
         )
 
         nome = QLabel(titulo)
@@ -3511,7 +3511,7 @@ class LinhaResumoSistema(QFrame):
             0, 0, 0, 0
         )
         textos.setSpacing(1)
-        textos.setAlignment(Qt.AlignVCenter)
+        textos.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
         self.valor = RotuloElidido("—")
         self.valor.setObjectName(
@@ -3521,12 +3521,12 @@ class LinhaResumoSistema(QFrame):
         self.valor.setFixedHeight(14)
         self.valor.setMinimumWidth(0)
         self.valor.setSizePolicy(
-            QSizePolicy.Ignored,
-            QSizePolicy.Fixed,
+            QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Fixed,
         )
         self.valor.setAlignment(
-            Qt.AlignRight
-            | Qt.AlignVCenter
+            Qt.AlignmentFlag.AlignRight
+            | Qt.AlignmentFlag.AlignVCenter
         )
 
         self.detalhe = RotuloElidido("")
@@ -3537,12 +3537,12 @@ class LinhaResumoSistema(QFrame):
         self.detalhe.setFixedHeight(11)
         self.detalhe.setMinimumWidth(0)
         self.detalhe.setSizePolicy(
-            QSizePolicy.Ignored,
-            QSizePolicy.Fixed,
+            QSizePolicy.Policy.Ignored,
+            QSizePolicy.Policy.Fixed,
         )
         self.detalhe.setAlignment(
-            Qt.AlignRight
-            | Qt.AlignVCenter
+            Qt.AlignmentFlag.AlignRight
+            | Qt.AlignmentFlag.AlignVCenter
         )
         self.detalhe.hide()
 
@@ -3630,7 +3630,7 @@ class MiniMetricaSistema(QFrame):
             "systemMetricValue"
         )
         self.valor.setAlignment(
-            Qt.AlignRight | Qt.AlignVCenter
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
 
         topo.addWidget(self.titulo)
@@ -3687,8 +3687,8 @@ class GraficoMetricaSistema(QWidget):
         self._tom = tom if tom in self.CORES else "cpu"
         self._valores: tuple[float, ...] = ()
         self._compacto = bool(compacto)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMinimumSize(36, 18 if compacto else 38)
 
     def definir(self, valores: object) -> None:
@@ -3717,7 +3717,7 @@ class GraficoMetricaSistema(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802 - contrato Qt
         super().paintEvent(event)
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         area = QRectF(self.rect()).adjusted(2.0, 3.0, -2.0, -3.0)
         if area.width() <= 2 or area.height() <= 2:
             return
@@ -3726,7 +3726,7 @@ class GraficoMetricaSistema(QWidget):
         painter.drawLine(area.bottomLeft(), area.bottomRight())
         if not self._valores:
             painter.setPen(QColor("#66707A"))
-            painter.drawText(area, Qt.AlignCenter, "Aguardando leituras")
+            painter.drawText(area, Qt.AlignmentFlag.AlignCenter, "Aguardando leituras")
             return
 
         cor = QColor(self.CORES[self._tom])
@@ -3742,7 +3742,7 @@ class GraficoMetricaSistema(QWidget):
             cor_base_barras.setAlpha(72)
             gradiente_barras.setColorAt(0.0, cor_topo_barras)
             gradiente_barras.setColorAt(1.0, cor_base_barras)
-            painter.setPen(Qt.NoPen)
+            painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(gradiente_barras)
             posicoes = posicoes_historico_sistema(len(valores), barras=True)
             for posicao, valor in zip(posicoes, valores):
@@ -3772,7 +3772,7 @@ class GraficoMetricaSistema(QWidget):
             for posicao, valor in zip(posicoes_historico_sistema(len(valores)), valores)
         ]
         if len(pontos) == 1:
-            painter.setPen(Qt.NoPen)
+            painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(cor)
             painter.drawEllipse(pontos[0], 1.5, 1.5)
             return
@@ -3835,7 +3835,7 @@ class PaginaSistema(QWidget):
             True
         )
         self.scroll.setFrameShape(
-            QFrame.NoFrame
+            QFrame.Shape.NoFrame
         )
         raiz_layout.addWidget(
             self.scroll
@@ -3892,7 +3892,7 @@ class PaginaSistema(QWidget):
             "systemUpdated"
         )
         self.atualizacao.setAlignment(
-            Qt.AlignRight | Qt.AlignVCenter
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
 
         hero_lay.addLayout(textos, 1)
@@ -3902,7 +3902,7 @@ class PaginaSistema(QWidget):
 
         # Corpo: resumo + desempenho.
         self.system_corpo = QBoxLayout(
-            QBoxLayout.LeftToRight
+            QBoxLayout.Direction.LeftToRight
         )
         corpo = self.system_corpo
         corpo.setContentsMargins(0, 0, 0, 0)
@@ -4051,7 +4051,7 @@ class PaginaSistema(QWidget):
 
         # Modelo local + armazenamento.
         self.system_lower_row = QBoxLayout(
-            QBoxLayout.LeftToRight
+            QBoxLayout.Direction.LeftToRight
         )
         linha_inferior = self.system_lower_row
         linha_inferior.setObjectName(
@@ -4257,8 +4257,8 @@ class PaginaSistema(QWidget):
             "systemAudioCard"
         )
         self.audio_card.setSizePolicy(
-            QSizePolicy.Expanding,
-            QSizePolicy.MinimumExpanding,
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.MinimumExpanding,
         )
 
         self.audio_status = QLabel(
@@ -4391,7 +4391,7 @@ class PaginaSistema(QWidget):
             vram = QLabel("—")
             for valor in (cpu, ram, vram):
                 valor.setObjectName("systemModuleMetric")
-                valor.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                valor.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             linha_lay.addWidget(titulo_modulo, 4)
             linha_lay.addWidget(estado_modulo, 3)
             linha_lay.addWidget(cpu, 1)
@@ -4566,7 +4566,7 @@ class PaginaSistema(QWidget):
         # Workbench principal.
         # com uma lateral compacta à direita.
         self.system_workbench = QBoxLayout(
-            QBoxLayout.LeftToRight
+            QBoxLayout.Direction.LeftToRight
         )
         workbench = self.system_workbench
         workbench.setObjectName(
@@ -4604,7 +4604,7 @@ class PaginaSistema(QWidget):
         principal.addLayout(linha_inferior, 3)
 
         # Faixa 3: comandos canônicos e eventos realmente projetados.
-        self.system_bottom_row = QBoxLayout(QBoxLayout.LeftToRight)
+        self.system_bottom_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self.system_bottom_row.setObjectName("systemBottomRow")
         self.system_bottom_row.setContentsMargins(0, 0, 0, 0)
         self.system_bottom_row.setSpacing(12)
@@ -4732,9 +4732,9 @@ class PaginaSistema(QWidget):
         # O rail repete informação já disponível na página; ele é a primeira
         # coisa a sair quando a janela perde largura.
         self.system_workbench.setDirection(
-            QBoxLayout.LeftToRight
+            QBoxLayout.Direction.LeftToRight
             if mostrar_rail
-            else QBoxLayout.TopToBottom
+            else QBoxLayout.Direction.TopToBottom
         )
         self.system_rail_widget.setVisible(mostrar_rail)
         largura_rail = max(264, min(300, int(largura * 0.18)))
@@ -4743,19 +4743,19 @@ class PaginaSistema(QWidget):
         )
 
         self.system_corpo.setDirection(
-            QBoxLayout.TopToBottom
+            QBoxLayout.Direction.TopToBottom
             if empilhar_principal
-            else QBoxLayout.LeftToRight
+            else QBoxLayout.Direction.LeftToRight
         )
         self.system_lower_row.setDirection(
-            QBoxLayout.TopToBottom
+            QBoxLayout.Direction.TopToBottom
             if empilhar_principal
-            else QBoxLayout.LeftToRight
+            else QBoxLayout.Direction.LeftToRight
         )
         self.system_bottom_row.setDirection(
-            QBoxLayout.TopToBottom
+            QBoxLayout.Direction.TopToBottom
             if empilhar_base
-            else QBoxLayout.LeftToRight
+            else QBoxLayout.Direction.LeftToRight
         )
 
         if empilhar_principal:

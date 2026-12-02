@@ -4,16 +4,20 @@ from __future__ import annotations
 import secrets
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Callable, Mapping
 
 from mente_laylay.cognicao.gramatica_corpo import detectar_intencao_corpo
 from mente_laylay.cognicao.modalidade_turno import autoriza_execucao_efetiva
 from mente_laylay.especialistas.rosto_oled_runtime import projetar_rosto
 from mente_laylay.cognicao.decisao_corporal import IntencaoCorporal, decidir_intencao_corporal, planejar_objetivo_curto
+from mente_laylay.cognicao.ritmo_incorporado import duracao_passeio, pausa_apos_passeio, MAX_PASSEIO_S, deseja_encerrar_passeio, registrar_deliberacao
+from mente_laylay.emocoes.estado_incorporado import retrato_incorporado, sincronizar_motivacao_social
 from mente_laylay.cognicao.modelo_corporal import (
     proposta_corporal_vigente, VALIDADE_OBJETIVO_CORPORAL_S, MAX_TURNOS_OBJETIVO_CORPORAL,
     PERFIL_EXPLORACAO_CHAO, PERFIS_CORPORAIS,
+    REPOUSO_CICLO_EXPLORACAO_S, TRACAO_CICLO_EXPLORACAO_MS,
+    PRAZO_TRECHO_EXPLORACAO_S, ORCAMENTO_EXPLORACAO_60S_MS,
 )
 from mente_laylay.cognicao.decisao_turno import motivo_incoerencia_contratos_turno
 from mente_laylay.cognicao.contratos_turno import SnapshotComandoIA
@@ -33,6 +37,7 @@ class GestoCorporal:
     antecipacao_ms: int
     movimentos: tuple[tuple[int, int, int], ...]
     pausa_ms: int = 0
+    angulo_graus: int | None = None
 
 
 # Autoria própria inspirada na composição expressiva do Cozmo: rosto, reação,
@@ -67,17 +72,22 @@ PASSEIOS = (
 )
 PASSEIOS_EXPLORACAO = (
     GestoCorporal("passeio_avanco", 100, ((190, 190, 3400),), 100),
-    GestoCorporal("passeio_curva_direita", 100, ((245, 175, 3200),), 100),
-    GestoCorporal("passeio_avanco_rapido", 100, ((235, 235, 3200),), 100),
-    GestoCorporal("passeio_curva_esquerda", 100, ((175, 245, 3200),), 100),
+    GestoCorporal("passeio_curva_direita", 180, ((245, 175, 3200),), 100),
+    GestoCorporal("passeio_avanco_rapido", 100, ((250, 250, 3200),), 100),
+    GestoCorporal("passeio_curva_esquerda", 180, ((175, 245, 3200),), 100),
+    GestoCorporal("passeio_curva_aberta_direita", 150, ((235, 205, 3200),), 100),
+    GestoCorporal("passeio_reta_viva", 100, ((215, 215, 3200),), 100),
+    GestoCorporal("passeio_curva_aberta_esquerda", 150, ((205, 235, 3200),), 100),
 )
-ESPACO_PASSEIO_LONGO_MM = 220
-SONDAGENS_EXPLORACAO = (
-    GestoCorporal("passeio_sondagem", 100, ((170, -170, 500),)),
-    GestoCorporal("passeio_sondagem", 100, ((-170, 170, 500),)),
-)
-PAUSAS_EXPLORACAO_CHAO_S = (3, 3, 4, 3)
 DURACAO_MAXIMA_PASSEIO_EXPLORACAO_MS = max(p.movimentos[0][2] for p in PASSEIOS_EXPLORACAO)
+# Sem retorno frontal recente (status 2): apenas sondagem curta; nunca giro
+# nem trecho longo às cegas. A proteção de borda permanece na placa.
+DURACAO_SONDAGEM_FRONTAL_MS = 350
+INTERVALO_SONDAGEM_S = 0.7
+# Curvas discretas, sempre com ambas as rodas para a frente.
+CURVAS_SONDAGEM_PWM = ((0, 0), (10, 0), (10, 0), (0, 0), (0, 10), (0, 10))
+ESPACO_BRINCADEIRA_GIRO_MM = 300
+DURACAO_MAXIMA_BRINCADEIRA_GIRO_MS = 5000
 
 
 def selecionar_gesto(emocao: int, nivel: int, *, espelhar: bool = False) -> GestoCorporal | None:
@@ -125,6 +135,7 @@ class CompanhiaCorporalRuntime:
         self._sucesso_observado = 0
         self._comemoracoes = 0
         self._passeios = 0
+        self._giros_exploracao = 0
         self.coordenador: Any = None
         self._publicar()
 
@@ -272,9 +283,11 @@ class CompanhiaCorporalRuntime:
                     "retomada_em_s": max(0.0, (self._retomada_pendente or {}).get("retomar_apos", 0) - self.monotonic()),
                     "ttl_maximo_s": None, "gestos_maximos": None, "gestos_emitidos": concessao.get("gestos", 0),
                     "intervalo_minimo_s": INTERVALO_GESTOS_S,
+                    "intervalo_sondagem_s": (INTERVALO_SONDAGEM_S
+                        if self.perfil_corporal == PERFIL_EXPLORACAO_CHAO else None),
                     "pwm_gestos": (245 if self.perfil_corporal == PERFIL_EXPLORACAO_CHAO else
                                    230 if self.perfil_corporal == "rodas_suspensas" else 100),
-                    "duracao_maxima_gesto_ms": (DURACAO_MAXIMA_PASSEIO_EXPLORACAO_MS if self.perfil_corporal == PERFIL_EXPLORACAO_CHAO else
+                    "duracao_maxima_gesto_ms": (5000 if self.perfil_corporal == PERFIL_EXPLORACAO_CHAO else
                                                  5000 if self.perfil_corporal == "rodas_suspensas" else DURACAO_MOTOR_GESTO_MS),
                     "duracao_planejada_maxima_coreografia_ms": (
                         DURACAO_MAXIMA_PASSEIO_EXPLORACAO_MS if self.perfil_corporal == PERFIL_EXPLORACAO_CHAO else
@@ -282,7 +295,10 @@ class CompanhiaCorporalRuntime:
                     "movimentos_maximos_por_gesto": 4,
                     "perfil_expressivo": "presenca_coordenada_v2" if self.perfil_corporal == "rodas_suspensas" else "ritmo_emocional_v2",
                     "perfil_corporal": self.perfil_corporal,
+                    "tracao_no_ciclo_ms": concessao.get("tracao_no_ciclo_ms", 0),
                     "intencao": dict(self._intencao),
+                    "pausa_intencional_restante_s": round(max(0,concessao.get("pausa_intencional_ate",0)-self.monotonic()),1),
+                    "janela_maxima_passeio_s": MAX_PASSEIO_S if self.perfil_corporal==PERFIL_EXPLORACAO_CHAO else None,
                     "continuidade_intencao": True,
                     "objetivos_entre_turnos": True, "planejamento_por_historico": True,
                     "objetivos_curtos": True, "quietude_como_objetivo": True,
@@ -304,7 +320,66 @@ class CompanhiaCorporalRuntime:
             c = dict(self._concessao or {})
             vigente = bool(c and sessao and c.get("sessao")==sessao and not self._revogada.is_set())
         if vigente and self.perfil_corporal == PERFIL_EXPLORACAO_CHAO:
-            vigente = bool(c.get("passeio") and self._leituras_para_explorar(self.corpo.transporte.diagnostico()))
+            diag = self.corpo.transporte.diagnostico()
+            sensores = diag.get("sensores") or {}
+            p = sensores.get("protecao") or {}
+            f = (sensores.get("leituras") or {}).get("frente") or {}
+            b = (sensores.get("leituras") or {}).get("borda") or {}
+            imu = diag.get("imu") or {}
+            # DIST+GUARD via TCP podem consumir mais de 300ms no host.
+            # A placa continua verificando suas amostras locais a cada loop.
+            # So para VIGIA, nunca MOTOR, usar o estado ESP de uma consulta
+            # ainda recente. Nao transformar ausencia/erro em parede.
+            def leitura_vigia(leitura, *, inferior=False):
+                if inferior and leitura.get("estado")=="DESATIVADA":
+                    return leitura
+                idade=leitura.get("idade_ms")
+                idade_esp=leitura.get("idade_esp_ms")
+                if (leitura.get("estado")=="EXPIRADA" and type(idade) is int
+                    and 300<idade<=500 and type(idade_esp) is int
+                    and 0<=idade_esp<=(75 if inferior else 150)
+                    and leitura.get("estado_esp")=="VALIDA"):
+                    return {**leitura,"estado":"VALIDA","mm":leitura.get("mm_esp"),"idade_ms":idade_esp}
+                return leitura
+            f=leitura_vigia(f)
+            b=leitura_vigia(b,inferior=True)
+            # A vigia precisa estar autorizada justamente quando ha parede.
+            # Ela nao autoriza avancar: so o reflexo finito do firmware.
+            parede_observada = (sensores.get("recente") is True and p.get("recente") is True
+                and (p.get("risco") == "OBSTACULO" or
+                     p.get("risco") == "NENHUM" and p.get("fase") in
+                       {"RECUANDO","PAUSA","BUSCANDO","CONFERINDO","SEGUINDO","ESPERA_BUSCA","CANCELADA","FRUSTRADA"})
+                and ((f.get("estado") == "VALIDA" and type(f.get("mm")) is int
+                      and 0 < f["mm"] <= 120)
+                     or ((p.get("reflexo_ativo") is True or p.get("fase")=="FRUSTRADA") and f.get("estado") == "INVALIDA"
+                         and f.get("status") in {2,4}))
+                and type(f.get("idade_ms")) is int and 0 <= f["idade_ms"] <= 300
+                and (b.get("estado") == "DESATIVADA" or
+                    (b.get("estado") == "VALIDA" and type(b.get("mm")) is int
+                     and 0 < b["mm"] <= 120 and type(b.get("idade_ms")) is int
+                     and 0 <= b["idade_ms"] <= 300))
+                and imu.get("recente") is True and imu.get("manuseio") == "ESTAVEL"
+                and imu.get("bloqueio_manuseio") is False)
+            # Em pausa planejada nao iniciar nova busca autonoma. Uma busca
+            # ativa e o destravamento de FRUSTRADA mantem as guardas existentes.
+            mental=self.estado.retrato_dominio("mental") if self.estado is not None else {}
+            emo_atual,nivel_atual,_=projetar_rosto(self._conversa())
+            pausa = self.monotonic() < c.get("pausa_intencional_ate",0) or deseja_encerrar_passeio(
+                retrato_incorporado(mental),emo_atual,nivel_atual)
+            # Uma colisao durante o passeio merece uma breve oportunidade
+            # de concluir a busca, mesmo se a frustracao mandar descansar.
+            # Nao concede caminhada, nem reinicia o contador do firmware.
+            recuperacao = (self.monotonic()<c.get("recuperar_parede_ate",0)
+                and p.get("fase") in {"ESPERA_BUSCA","CANCELADA"}
+                and parede_observada)
+            conversa = self._conversa()
+            vigente = bool(c.get("passeio")
+                and imu.get("fase_manuseio","TRANQUILA")=="TRANQUILA" and not self._ordens_manuais
+                and (not pausa or recuperacao or p.get("reflexo_ativo") is True or p.get("fase")=="FRUSTRADA")
+                and not (conversa.get("audio_playing") or conversa.get("is_speaking"))
+                and c.get("sessao") == diag.get("sessao") and self._canal_permitido(diag)
+                and diag.get("aplicacao_confirmada") is True
+                and (self._leituras_para_explorar(diag) or parede_observada))
         return bool(vigente and not self._atencao_prioritaria()
                     and not projetar_execucao_operacional(self._atividade()))
 
@@ -366,7 +441,8 @@ class CompanhiaCorporalRuntime:
                               "passeio": passeio,
                               "perfil": self.perfil_corporal,
                               "ultimo_fim_gesto": self.monotonic(),
-                              "proximo_passeio": self.monotonic() + 8}
+                              "proximo_passeio": self.monotonic() + 8,
+                              "pausa_intencional_ate": self.monotonic()+8 if self.perfil_corporal==PERFIL_EXPLORACAO_CHAO else 0}
             if retomada is None:
                 self._falhas_tecnicas_consecutivas = 0
             self._ativacao_pendente = False
@@ -393,12 +469,14 @@ class CompanhiaCorporalRuntime:
         with self._lock:
             c = self._concessao
             agora = self.monotonic()
+            perfil = c.get("perfil") if c else None
+            prazo = {"rodas_suspensas": 20, PERFIL_EXPLORACAO_CHAO: PRAZO_TRECHO_EXPLORACAO_S}.get(perfil, 5)
             return bool(c and not self._ordens_manuais and not self._revogada.is_set() and c["id"] == meta.get("concessao_id")
                         and (not meta.get("objetivo_curto_id") or (
                             meta["objetivo_curto_id"] == self._intencao.get("id")
                             and agora <= meta.get("objetivo_curto_ate", -1)))
                         and c["sessao"] == diag.get("sessao")
-                        and 0 <= agora - float(meta.get("proposto_em", -100)) <= (20 if c.get("perfil") == "rodas_suspensas" else 5)
+                        and 0 <= agora - float(meta.get("proposto_em", -100)) <= prazo
                         and meta.get("perfil", "bancada") == c.get("perfil", "bancada")
                         and self._canal_permitido(diag) and diag.get("aplicacao_confirmada") is True
                         and (diag.get("motor") or {}).get("disponivel") is True)
@@ -539,10 +617,34 @@ class CompanhiaCorporalRuntime:
         protecao = sensores.get("protecao") or {}
         imu = diagnostico.get("imu") or {}
         mm, idade = frente.get("mm"), frente.get("idade_ms")
+        estado_frente = frente.get("estado")
+        medida_valida = estado_frente == "VALIDA" and type(mm) is int and mm > 0
+        sem_retorno = estado_frente == "INVALIDA" and frente.get("status") in {2, 4}
+        # A latencia do PC nao e falha do sensor na placa. O firmware
+        # continua cortando a tracao se perder amostras ou detectar risco.
+        atraso_host = (estado_frente == "EXPIRADA"
+            and frente.get("estado_esp") in {"VALIDA", "INVALIDA"}
+            and (frente.get("estado_esp") == "VALIDA" or frente.get("status") in {2, 4})
+            and type(frente.get("idade_esp_ms")) is int and 0 <= frente["idade_esp_ms"] <= 150
+            and type(idade) is int and 300 < idade <= 650
+            and protecao.get("risco") == "NENHUM")
         if (sensores.get("recente") is not True or protecao.get("recente") is not True
-                or frente.get("estado") != "VALIDA" or type(mm) is not int or mm <= 0
-                or type(idade) is not int or not 0 <= idade <= 300):
+                or not (medida_valida or sem_retorno or atraso_host)
+                or type(idade) is not int or idade < 0 or (idade > 300 and not atraso_host)):
             return "aguardando_leitura_frontal"
+        if protecao.get("risco") != "NENHUM":
+            return "aguardando_superficie_segura"
+        if protecao.get("fase") == "FRUSTRADA" and para_iniciar:
+            return "descanso_por_busca_esgotada"
+        if sem_retorno or (atraso_host and frente.get("estado_esp") == "INVALIDA"):
+            borda = (sensores.get("leituras") or {}).get("borda") or {}
+            # DESATIVADA é o perfil frontal explícito do firmware de chão.
+            # Não confundir com sensor inferior ausente, inválido ou em falha.
+            if borda.get("estado") != "DESATIVADA" and (
+                    borda.get("estado") != "VALIDA"
+                    or type(borda.get("mm")) is not int or not 0 < borda["mm"] <= 130
+                    or type(borda.get("idade_ms")) is not int or not 0 <= borda["idade_ms"] <= 300):
+                return "aguardando_superficie_segura"
         if (imu.get("recente") is not True or imu.get("manuseio") != "ESTAVEL"
                 or imu.get("bloqueio_manuseio") is not False
                 or (para_iniciar and imu.get("fase_manuseio", "TRANQUILA") != "TRANQUILA")):
@@ -551,22 +653,100 @@ class CompanhiaCorporalRuntime:
             if protecao.get("risco") != "NENHUM" or protecao.get("fase") not in {"PRONTA", "CONCLUIDA"}:
                 return "aguardando_superficie_segura"
             limite_obstaculo = protecao.get("limite_obstaculo_mm")
-            if type(limite_obstaculo) is not int or limite_obstaculo <= 0 or mm <= limite_obstaculo:
+            if (type(limite_obstaculo) is not int or limite_obstaculo <= 0
+                    or (medida_valida and mm <= limite_obstaculo)
+                    or (atraso_host and frente.get("estado_esp") == "VALIDA"
+                        and (type(frente.get("mm_esp")) is not int or frente["mm_esp"] <= limite_obstaculo))):
                 return "aguardando_superficie_segura"
-            if passeio_longo and mm < ESPACO_PASSEIO_LONGO_MM:
-                return "espaco_frontal_insuficiente"
+            if passeio_longo and not medida_valida:
+                return "aguardando_leitura_frontal"
+        elif passeio_longo and not (medida_valida or atraso_host and frente.get("estado_esp") == "VALIDA"):
+            return "aguardando_leitura_frontal"
         return ""
 
     def _leituras_para_explorar(self, diagnostico: Mapping[str, Any], *, para_iniciar: bool = False) -> bool:
         return not self._bloqueio_leituras_exploracao(diagnostico, para_iniciar=para_iniciar)
 
-    def _planejar_passeio_chao(self, diagnostico: Mapping[str, Any]) -> tuple[GestoCorporal | None, str]:
+    def _planejar_passeio_chao(self, diagnostico: Mapping[str, Any], *,
+                              tracao_no_ciclo_ms: int = 0,
+                              giro_pendente: bool = False) -> tuple[GestoCorporal | None, str]:
         bloqueio = self._bloqueio_leituras_exploracao(diagnostico, para_iniciar=True)
         if bloqueio:
             return None, bloqueio
-        frente = diagnostico["sensores"]["leituras"]["frente"]["mm"]
-        variantes = SONDAGENS_EXPLORACAO if frente < ESPACO_PASSEIO_LONGO_MM else PASSEIOS_EXPLORACAO
-        return variantes[self._passeios % len(variantes)], ""
+        motor = diagnostico.get("motor") or {}
+        frente_atual = (diagnostico.get("sensores", {}).get("leituras", {}).get("frente") or {})
+        if (motor.get("rota_continua") is True and motor.get("rota_viva_suportada") is True
+                and motor.get("pwm_minimo", 255) <= 190 and motor.get("pwm_maximo", 0) >= 200
+                and (frente_atual.get("estado") == "VALIDA"
+                     and type(frente_atual.get("mm")) is int and frente_atual["mm"] > 100
+                     or frente_atual.get("status") in {2, 4}
+                     and (frente_atual.get("estado") == "INVALIDA" or (
+                         frente_atual.get("estado") == "EXPIRADA" and frente_atual.get("estado_esp") == "INVALIDA")))):
+            e,d = CURVAS_SONDAGEM_PWM[self._passeios % len(CURVAS_SONDAGEM_PWM)]
+            return GestoCorporal("passeio_rota_continua", 40, ((190+e,190+d,5000),)), ""
+        restante = TRACAO_CICLO_EXPLORACAO_MS - tracao_no_ciclo_ms
+        if restante < 50:
+            return None, "orcamento_de_movimento_recente"
+        if (motor.get("rota_viva_suportada") is True and restante >= 350
+                and motor.get("pwm_minimo", 255) <= 190
+                and motor.get("pwm_maximo", 0) >= 200):
+            # Uma rota local percorre vários trechos sem desligar o driver.
+            e, d = CURVAS_SONDAGEM_PWM[self._passeios % len(CURVAS_SONDAGEM_PWM)]
+            frente = (diagnostico.get("sensores", {}).get("leituras", {}).get("frente") or {})
+            distancia = frente.get("mm")
+            livre = frente.get("estado") == "VALIDA" and type(distancia) is int and distancia >= 220
+            if livre and motor.get("rota_curiosa") is True:
+                duracao = (4500, 5000, 4000, 4800)[self._passeios % 4]
+            elif livre and motor.get("rota_viva_longa") is True:
+                duracao = (2400, 2800, 3200)[self._passeios % 3]
+            else:
+                duracao = 1400
+            # Firmware limita a fase sem retorno e verifica o frontal localmente.
+            return GestoCorporal("passeio_rota_viva", 40,
+                ((190 + e, 190 + d, min(duracao, restante)),)), ""
+        if self._bloqueio_leituras_exploracao(diagnostico, para_iniciar=True, passeio_longo=True):
+            # Sensor frontal sem retorno não prova distância livre. Sondar
+            # com PWM baixo e reavaliar, em vez de ficar atenta para sempre.
+            frente = ((diagnostico.get("sensores") or {}).get("leituras") or {}).get("frente") or {}
+            borda = ((diagnostico.get("sensores") or {}).get("leituras") or {}).get("borda") or {}
+            sem_retorno = (frente.get("status") in {2, 4} and (
+                frente.get("estado") == "INVALIDA"
+                or (frente.get("estado") == "EXPIRADA" and frente.get("estado_esp") == "INVALIDA")))
+            if not (sem_retorno and borda.get("estado") in {"VALIDA", "DESATIVADA"}):
+                return None, "aguardando_leitura_frontal"
+            restante = TRACAO_CICLO_EXPLORACAO_MS - tracao_no_ciclo_ms
+            if restante <= 0:
+                return None, "orcamento_de_movimento_recente"
+            motor = diagnostico.get("motor") or {}
+            pwm = max(190, motor.get("pwm_minimo", 190))
+            if pwm > 200 or pwm > motor.get("pwm_maximo", 255):
+                return None, "pwm_incompativel_com_sondagem"
+            delta_e, delta_d = CURVAS_SONDAGEM_PWM[self._passeios % len(CURVAS_SONDAGEM_PWM)]
+            teto_pwm = min(200, motor.get("pwm_maximo", 255))
+            return GestoCorporal("passeio_sondagem_frontal", 40,
+                ((min(teto_pwm, pwm + delta_e), min(teto_pwm, pwm + delta_d),
+                  min(DURACAO_SONDAGEM_FRONTAL_MS, restante)),)), ""
+        if giro_pendente and self._espaco_para_giro_exploracao(diagnostico):
+            sentido = 1 if self._giros_exploracao % 2 == 0 else -1
+            pwm = 195 * sentido
+            return GestoCorporal("passeio_giro_medido", 240,
+                ((-pwm, pwm, DURACAO_MAXIMA_BRINCADEIRA_GIRO_MS),), angulo_graus=160 * sentido), ""
+        gesto = PASSEIOS_EXPLORACAO[self._passeios % len(PASSEIOS_EXPLORACAO)]
+        restante = TRACAO_CICLO_EXPLORACAO_MS - tracao_no_ciclo_ms
+        e, d, duracao = gesto.movimentos[0]
+        if restante < duracao:
+            gesto = replace(gesto, movimentos=((e, d, restante),))
+        return gesto, ""
+
+    @staticmethod
+    def _espaco_para_giro_exploracao(diagnostico: Mapping[str, Any]) -> bool:
+        frente = ((diagnostico.get("sensores") or {}).get("leituras") or {}).get("frente") or {}
+        motor = diagnostico.get("motor") or {}
+        return (frente.get("estado") == "VALIDA" and type(frente.get("mm")) is int
+                and frente["mm"] >= ESPACO_BRINCADEIRA_GIRO_MM
+                and (diagnostico.get("imu") or {}).get("suportado") is True
+                and motor.get("pwm_minimo", 0) <= 200 and motor.get("pwm_maximo", 255) >= 170
+                and motor.get("duracao_maxima_ms", 0) >= DURACAO_MAXIMA_BRINCADEIRA_GIRO_MS)
 
     def _ritmo_corporal(self, concessao: Mapping[str, Any], diagnostico: Mapping[str, Any], *,
                        passeio_chao: GestoCorporal | None, bloqueio_passeio: str) -> dict[str, Any]:
@@ -574,12 +754,27 @@ class CompanhiaCorporalRuntime:
         agora = self.monotonic()
         turno = self.estado.obter_copia("mental", "turno_atual", {}) if self.estado is not None else {}
         contexto = (concessao["id"], diagnostico["sessao"], str(turno.get("id") or ""), str(self._plano_pc().get("id") or ""))
+        mental=self.estado.retrato_dominio("mental") if self.estado is not None else {}
+        ritmo["estado_incorporado"]=retrato_incorporado(mental)
         ritmo.update(tempo_sem_gesto_s=max(0, agora - concessao.get("ultimo_fim_gesto", agora)),
                      primeira_iniciativa=concessao.get("gestos", 0) == 0)
         if self.perfil_corporal == PERFIL_EXPLORACAO_CHAO:
             ritmo.update(exploracao_chao=True,
+                         exploracao_continua=bool(passeio_chao and passeio_chao.nome == "passeio_rota_continua"),
                          duracao_proximo_passeio_ms=passeio_chao.movimentos[0][2] if passeio_chao else 0,
-                         espaco_para_explorar=passeio_chao is not None, bloqueio_exploracao=bloqueio_passeio)
+                         espaco_para_explorar=passeio_chao is not None, bloqueio_exploracao=bloqueio_passeio,
+                         pausa_restante_s=max(0,concessao.get("proximo_passeio",0)-agora),
+                         passeios_sessao=self._passeios,
+                         deliberacoes_sem_passeio=concessao.get("deliberacoes_sem_passeio",0))
+            # Only compare two recent, valid, frontal measurements. Not a map.
+            frente=((diagnostico.get("sensores") or {}).get("leituras") or {}).get("frente") or {}
+            mm=frente.get("mm")
+            referencia=concessao.get("referencia_frontal")
+            medida=(frente.get("estado")=="VALIDA" and type(mm) is int and mm>100
+                    and type(frente.get("idade_ms")) is int and 0<=frente["idade_ms"]<=300)
+            ritmo["novidade_frontal"]=bool(medida and type(referencia) is int
+                and abs(mm-referencia)>=100)
+            ritmo["medida_frontal_deliberacao"]=mm if medida else None
         if self._intencao.get("pontuacoes") and tuple(self._intencao.get("contexto", ())) == contexto:
             ritmo.update(momento_nome=self._intencao.get("nome"),
                          momento_ate=self._intencao.get("momento_ate_monotonic", 0))
@@ -681,6 +876,7 @@ class CompanhiaCorporalRuntime:
             return self._processar_companhia()
 
     def _processar_companhia(self) -> dict[str, Any]:
+        sincronizar_motivacao_social(self.estado)
         retrato = self._retrato()
         diag = self.corpo.transporte.diagnostico()
         self.corpo.experiencias.observar_sensores(diag, perfil=self.perfil_corporal)
@@ -706,12 +902,16 @@ class CompanhiaCorporalRuntime:
         if (diag.get("imu") or {}).get("bloqueio_manuseio") is True:
             # Observação física suspende iniciativa; não apaga a concessão.
             if self.perfil_corporal == PERFIL_EXPLORACAO_CHAO:
-                self._registrar_intencao(IntencaoCorporal("atenta", "aguardando_estabilidade_da_imu", 98, *retrato[:2]))
+                self._registrar_intencao(IntencaoCorporal("recompor", "aguardando_estabilidade_da_imu", 98, *retrato[:2]))
                 self._fase_intencao(self._intencao["id"], "observando", estado="em_observacao")
             return {"ok": False, "motivo": "manuseio_ou_calibracao", "em_observacao": True}
         sensores = diag.get("sensores") or {}
         protecao = sensores.get("protecao") or {}
         vivencia = self.corpo.experiencias.contexto_sensorial(diag,perfil=self.perfil_corporal)
+        if sensores.get("recente") and protecao.get("fase") == "FRUSTRADA":
+            self._registrar_intencao(IntencaoCorporal("descansar", "descanso_por_busca_esgotada", 98, *retrato[:2]))
+            self._fase_intencao(self._intencao["id"], "observando_protecao", estado="em_observacao")
+            return {"ok": False, "motivo": "descanso_por_busca_esgotada", "em_observacao": True}
         if sensores.get("suportado") and sensores.get("recente") and (
             protecao.get("reflexo_ativo") or protecao.get("fase") in {"BLOQUEADA","FALHA_PWM","CANCELADA","ESPERA_BUSCA"}):
             decisao = decidir_intencao_corporal(self._conversa(),self._atividade(),permitir_passeio=False,
@@ -723,7 +923,7 @@ class CompanhiaCorporalRuntime:
         if sensores.get("suportado") and (not sensores.get("recente") or
             protecao.get("fase") in {"BLOQUEADA", "FALHA_PWM", "CANCELADA", "ESPERA_BUSCA"}):
             if self.perfil_corporal == PERFIL_EXPLORACAO_CHAO and not sensores.get("recente"):
-                self._registrar_intencao(IntencaoCorporal("atenta", "aguardando_leitura_frontal", 98, *retrato[:2]))
+                self._registrar_intencao(IntencaoCorporal("observar", "aguardando_leitura_frontal", 98, *retrato[:2]))
                 self._fase_intencao(self._intencao["id"], "observando", estado="em_observacao")
             return {"ok": False, "motivo": "aguardando_superficie_segura", "em_observacao": True}
         atividade = self._atividade()
@@ -736,7 +936,7 @@ class CompanhiaCorporalRuntime:
         imu = diag.get("imu") or {}
         evento_manuseio = imu.get("evento_manuseio")
         idade_manuseio = imu.get("idade_fase_ms")
-        recompor = (diag.get("transporte") == "simulado" and not proposta
+        recompor = ((self.perfil_corporal == PERFIL_EXPLORACAO_CHAO or diag.get("transporte") == "simulado") and not proposta
             and imu.get("recente") is True and imu.get("manuseio") == "ESTAVEL"
             and imu.get("fase_manuseio") == "RECOMPONDO"
             and type(evento_manuseio) is int and evento_manuseio > 0
@@ -744,23 +944,58 @@ class CompanhiaCorporalRuntime:
             and type(idade_manuseio) is int and 850 <= idade_manuseio <= 2500
             and sensores.get("recente") is True and protecao.get("risco") == "NENHUM")
         exploracao_chao = self.perfil_corporal == PERFIL_EXPLORACAO_CHAO
-        passeio_chao, bloqueio_passeio = self._planejar_passeio_chao(diag) if exploracao_chao else (None, "")
+        passeio_chao, bloqueio_passeio = (self._planejar_passeio_chao(
+            diag, tracao_no_ciclo_ms=c.get("tracao_no_ciclo_ms", 0),
+            giro_pendente=c.get("giro_exploracao_pendente", False))
+            if exploracao_chao else (None, ""))
+        ritmo = self._ritmo_corporal(c, diag, passeio_chao=passeio_chao, bloqueio_passeio=bloqueio_passeio)
+        if (passeio_chao is not None and passeio_chao.angulo_graus is not None
+                and ritmo["motor_ms_60s"] + passeio_chao.movimentos[0][2] > ORCAMENTO_EXPLORACAO_60S_MS):
+            passeio_chao, _ = self._planejar_passeio_chao(diag, tracao_no_ciclo_ms=c.get("tracao_no_ciclo_ms", 0))
+            ritmo["duracao_proximo_passeio_ms"] = passeio_chao.movimentos[0][2]
+        if exploracao_chao:
+            espera=vivencia.get("segundos_ultima_espera")
+            ritmo["busca_recente"]=bool(vivencia.get("vigente") is True and
+                type(espera) in (int,float) and 0<=espera<=20)
         decisao = decidir_intencao_corporal(self._conversa(), atividade,
             permitir_passeio=bool(c.get("passeio")), nova_emocao=retrato[:2] != anterior[:2],
             passeio_em_repouso=self.monotonic() < c["proximo_passeio"],
-            ritmo_corporal=self._ritmo_corporal(c, diag, passeio_chao=passeio_chao, bloqueio_passeio=bloqueio_passeio),
+            ritmo_corporal=ritmo,
             novo_sucesso=novo_sucesso, nova_falha=nova_falha, agora=self.monotonic(),
             interacao_prioritaria=self._atencao_prioritaria(),
             plano=self._plano_pc() if self.perfil_corporal == "rodas_suspensas" or proposta else None,
             proposta_corporal=proposta, vivencia_sensorial=vivencia, recuperacao_manuseio=recompor)
         self._registrar_intencao(decisao)
         if not decisao.permite_movimento:
-            observar = decisao.nome == "atenta"
+            observar = decisao.nome in {"atenta","curiosa","observar","recompor","interagir","expressar","comemorar","reagir_falha"}
+            if exploracao_chao:
+                self._observado = retrato
+                if decisao.nome=="comemorar" and sucesso is not None: self._sucesso_observado=sucesso[0]
+                if decisao.nome=="reagir_falha" and falha is not None: self._falha_observada=falha[0]
+                # Dar tempo ao gesto expressivo natural e a quietude, sem
+                # emitir PWM ou falsificar receipt de gesto.
+                if decisao.motivo.startswith("deliberacao_"):
+                    with self._lock:
+                        if self._concessao and self._concessao["id"]==c["id"]:
+                            registrar_deliberacao(self._concessao,motivo=decisao.motivo,
+                                duracao=decisao.duracao_momento_s,agora=self.monotonic(),
+                                medida_frontal=ritmo.get("medida_frontal_deliberacao"))
+                if decisao.nome=="descansar" and decisao.motivo in {"equilibrio_de_atividade_recente","quietude_por_vivencias_acumuladas"}:
+                    with self._lock:
+                        if self._concessao and self._concessao["id"]==c["id"]:
+                            self._concessao["pausa_intencional_ate"]=max(self._concessao.get("pausa_intencional_ate",0),self.monotonic()+.5)
+                if decisao.nome in {"expressar","comemorar","reagir_falha","recompor","interagir","atenta"}:
+                    with self._lock:
+                        if self._concessao and self._concessao["id"]==c["id"]:
+                            if decisao.nome=="recompor":self._concessao["manuseio_expresso"]=evento_manuseio
+                            ate=self.monotonic()+(1.5 if decisao.nome=="recompor" else 4)
+                            self._concessao["proximo_passeio"]=max(self._concessao["proximo_passeio"],ate)
+                            self._concessao["pausa_intencional_ate"]=max(self._concessao.get("pausa_intencional_ate",0),ate)
             self._fase_intencao(self._intencao["id"], "observando" if observar else "repousando",
                 estado="em_observacao" if observar else "em_repouso")
             return {"ok": False, "em_observacao": observar, "em_repouso": not observar, "movimento_executado": False,
                     "motivo": decisao.motivo}
-        if self._atencao_prioritaria() or projetar_execucao_operacional(atividade):
+        if not exploracao_chao and (self._atencao_prioritaria() or projetar_execucao_operacional(atividade)):
             return {"ok": False, "motivo": "atividade_pc_prioritaria" if projetar_execucao_operacional(atividade) else decisao.motivo}
         contexto_inicial = self._assinatura_contexto()
         origem_gesto = "emocao"
@@ -805,34 +1040,38 @@ class CompanhiaCorporalRuntime:
             gesto = GestoCorporal("recompor_apos_manuseio", 0,
                                  ((110 * lado, -110 * lado, 105 if repetido else 145),))
             origem_gesto = "recuperacao_manuseio"
-        sondagem = False
         if exploracao_chao:
             if (decisao.nome != "explorar" or not c.get("passeio") or ocupada or retrato[2]
                     or self.monotonic() < c["proximo_passeio"]
                     or passeio_chao is None):
                 return {"ok": False, "motivo": "aguardando_passeio_no_chao", "em_observacao": True}
             gesto = passeio_chao
-            sondagem = gesto in SONDAGENS_EXPLORACAO
             origem_gesto = "passeio"
         if gesto is None:
             self._observado = retrato
             return {"ok": False, "motivo": "sem_gesto_novo_ou_em_intervalo"}
-        if self.monotonic() - c["ultimo_gesto"] < INTERVALO_GESTOS_S:
+        intervalo = (INTERVALO_SONDAGEM_S
+                     if exploracao_chao and gesto.nome in {"passeio_sondagem_frontal", "passeio_rota_viva", "passeio_rota_continua"}
+                     else INTERVALO_GESTOS_S)
+        if self.monotonic() - c["ultimo_gesto"] < intervalo:
             self._fase_intencao(self._intencao["id"], "aguardando_intervalo")
             return {"ok": False, "motivo": "sem_gesto_novo_ou_em_intervalo"}
         if decisao.proposta_id:
             if not self._reservar_proposta(proposta, c):
                 return {"ok": False, "motivo": "proposta_corporal_substituida_ou_consumida"}
             origem_gesto = "mente"
-        pausas = PAUSAS_EXPLORACAO_CHAO_S if exploracao_chao else PAUSAS_PASSEIO_S
+        pausas = (REPOUSO_CICLO_EXPLORACAO_S,) if exploracao_chao else PAUSAS_PASSEIO_S
         with self._lock:
             intencao_capturada = dict(self._intencao)
         if tuple(intencao_capturada.get("chave", ())[:5]) != (
                 decisao.nome, decisao.emocao, decisao.nivel, decisao.motivo, decisao.proposta_id):
             return {"ok": False, "motivo": "decisao_corporal_substituida"}
         identidade = intencao_capturada["id"]
+        rota_continua = exploracao_chao and gesto.nome == "passeio_rota_continua"
+        janela_passeio_s=duracao_passeio(ritmo,retrato[0],retrato[1]) if rota_continua else 0
         meta = {"concessao_id": c["id"], "proposto_em": self.monotonic(), "gesto": gesto.nome,
                 "perfil": self.perfil_corporal, "intencao_id": decisao.proposta_id or identidade,
+                "janela_passeio_s":janela_passeio_s,
                 "objetivo_id": intencao_capturada["objetivo_id"],
                 "objetivo_curto_id": identidade,
                 "objetivo_curto_ate": intencao_capturada["objetivo_curto"]["ate_monotonic"],
@@ -868,10 +1107,16 @@ class CompanhiaCorporalRuntime:
             self._observado = retrato
             self._concessao["ultimo_gesto"] = self.monotonic()
             self._concessao["proximo_passeio"] = self.monotonic() + pausas[self._passeios % len(pausas)]
+            if exploracao_chao:
+                self._concessao["pausa_intencional_ate"]=0
+                self._concessao["deliberacoes_sem_passeio"]=0
+                self._concessao["referencia_frontal"]=ritmo.get("medida_frontal_deliberacao")
             if origem_gesto == "sucesso_operacional" and sucesso is not None:
                 self._sucesso_observado = sucesso[0]
                 self._comemoracoes += 1
-            elif (origem_gesto == "passeio" or exploracao_chao) and not sondagem:
+            elif gesto.angulo_graus is not None:
+                self._giros_exploracao += 1
+            elif origem_gesto == "passeio" or exploracao_chao:
                 self._passeios += 1
             elif origem_gesto == "falha_operacional" and falha is not None:
                 self._falha_observada = falha[0]
@@ -880,7 +1125,31 @@ class CompanhiaCorporalRuntime:
                 self._variantes[chave_variante] = self._variantes.get(chave_variante, 0) + 1
         self._fase_intencao(identidade, "antecipando", estado="executando")
         falha_inicial = atividade.get("falha_id", 0)
+        passeio_longo = gesto.nome not in {"passeio_sondagem_frontal", "passeio_rota_viva", "passeio_rota_continua"}
+        def vigente_continuo() -> bool:
+            d = self.corpo.transporte.diagnostico()
+            with self._lock:
+                atual = self._concessao
+                permitido = bool(atual and atual["id"] == meta["concessao_id"]
+                    and atual.get("passeio") is True and atual.get("perfil") == PERFIL_EXPLORACAO_CHAO
+                    and not self._ordens_manuais and not self._revogada.is_set()
+                    and atual["sessao"] == d.get("sessao")
+                    and self._intencao.get("id") == identidade
+                    and self._canal_permitido(d) and d.get("aplicacao_confirmada") is True
+                    and d.get("motor", {}).get("disponivel") is True
+                    and (not rota_continua or d.get("motor", {}).get("rota_continua") is True))
+            sincronizar_motivacao_social(self.estado)
+            conversa=self._conversa()
+            mental=self.estado.retrato_dominio("mental") if self.estado is not None else {}
+            emo_atual,nivel_atual,_=self._retrato()
+            quietude=deseja_encerrar_passeio(retrato_incorporado(mental),emo_atual,nivel_atual)
+            reflexo=(d.get("sensores") or {}).get("protecao",{}).get("reflexo_ativo") is True
+            return (permitido and (not quietude or reflexo) and not self._atencao_prioritaria() and not projetar_execucao_operacional(self._atividade())
+                    and not (conversa.get("audio_playing") or conversa.get("is_speaking")))
         def causa_vigente() -> bool:
+            if exploracao_chao:
+                return not self._bloqueio_leituras_exploracao(
+                    self.corpo.transporte.diagnostico(), passeio_longo=passeio_longo)
             if self._atencao_prioritaria() or projetar_execucao_operacional(self._atividade()):
                 return False
             turno_atual = self.estado.obter_copia("mental", "turno_atual", {}) if self.estado is not None else {}
@@ -903,14 +1172,22 @@ class CompanhiaCorporalRuntime:
         receipts_mente: list[dict[str, Any]] = []
         ultimo_receipt_expressao: dict[str, Any] = {}
         estilo = {"comemorar": 1, "reagir_falha": 4, "explorar": 10, "interagir": 0}.get(decisao.nome, retrato[0])
-        coordenar = self.perfil_corporal == "rodas_suspensas" and diag.get("expressao", {}).get("suportado") is True
+        suporte_expressao = diag.get("expressao", {}).get("suportado") is True
+        coordenar = self.perfil_corporal == "rodas_suspensas" and suporte_expressao
+        primeiro_e, primeiro_d, _ = gesto.movimentos[0]
+        expressar_passeio = exploracao_chao and suporte_expressao and (
+            primeiro_e != primeiro_d or primeiro_e >= 230)
+        if expressar_passeio:
+            estilo = 7 if gesto.angulo_graus is not None else 1 if primeiro_e == primeiro_d else 10
+
         def expressar(fase: int, e: int = 0, d: int = 0, duracao: int = 1800) -> dict[str, Any]:
             nonlocal interrompido_por_causa, ultimo_receipt_expressao
-            if not coordenar:
+            if not (coordenar or expressar_passeio):
                 return {"ok": True, "suportado": False}
             lado = 0 if e == d else 1 if e > d else -1
             retorno = self.corpo.transporte.expressar_gesto(estilo, fase, lado, duracao,
-                validar_inicio=lambda: self._vigente(meta) and causa_vigente(), tocar_som=fase == 1)
+                validar_inicio=lambda: self._vigente(meta) and causa_vigente(),
+                tocar_som=coordenar and fase == 1)
             ultimo_receipt_expressao = retorno
             # A guarda do transporte revalida depois da espera pelo lock. Uma
             # causa encerrada ali cancela esta ocorrência, não a concessão USB.
@@ -923,12 +1200,16 @@ class CompanhiaCorporalRuntime:
             interrompido_por_causa = self._vigente(meta) and not causa_vigente()
             ok = self._vigente(meta) and causa_vigente() and self._olhos_confirmados(d)
             cue = expressar(0, *gesto.movimentos[0][:2], max(300, gesto.antecipacao_ms + 300)) if ok else {}
-            ok = ok and cue.get("ok") is True
+            ok = ok and (not coordenar or cue.get("ok") is True)
             return {"ok": ok, "confirmado": ok, "evidencia": "ack_do_mesmo_retrato_causal", "expressao": cue}
 
         def movimento() -> dict[str, Any]:
             nonlocal interrompido_por_causa
-            validar = lambda: self._vigente(meta) and causa_vigente()
+            em_execucao_continua = False
+            def validar() -> bool:
+                # A admissao inicial continua exigindo todos os sensores.
+                # A autorizacao durante a marcha nao cancela o reflexo local.
+                return (vigente_continuo() if em_execucao_continua else self._vigente(meta)) and causa_vigente()
             receipts: list[dict[str, Any]] = []
             for indice, motores in enumerate(gesto.movimentos):
                 espera = gesto.antecipacao_ms if indice == 0 else gesto.pausa_ms
@@ -937,14 +1218,32 @@ class CompanhiaCorporalRuntime:
                     return {"ok": False, "confirmado": False, "motivo": "gesto_interrompido",
                             "gesto": gesto.nome, "receipts_movimentos": receipts}
                 bloqueio = self._bloqueio_leituras_exploracao(self.corpo.transporte.diagnostico(),
-                    para_iniciar=True, passeio_longo=not sondagem) if exploracao_chao else ""
+                    para_iniciar=True, passeio_longo=passeio_longo) if exploracao_chao else ""
                 if bloqueio:
                     interrompido_por_causa = True
                     return {"ok": False, "confirmado": False, "motivo": bloqueio}
+                if gesto.angulo_graus is not None and not self._espaco_para_giro_exploracao(
+                        self.corpo.transporte.diagnostico()):
+                    interrompido_por_causa = True
+                    return {"ok": False, "confirmado": False, "motivo": "espaco_para_giro_mudou"}
                 cue = expressar(1, motores[0], motores[1], min(6000, motores[2] + 250))
-                if not cue.get("ok"):
+                if coordenar and not cue.get("ok"):
                     return {"ok": False, "confirmado": False, "motivo": "expressao_nao_confirmada", "expressao": cue}
                 kwargs_movimento = {"suave": True} if coordenar and diag.get("motor", {}).get("rampa_suportada") is True else {}
+                if gesto.nome in {"passeio_rota_viva", "passeio_rota_continua"}:
+                    kwargs_movimento["rota_viva"] = True
+                    # So autoriza a sessao; o ESP32 decide fisicamente sobre
+                    # obstaculo, falha, inclinacao e watchdog a cada loop.
+                    kwargs_movimento["validar_continuidade"] = vigente_continuo
+                if rota_continua:
+                    if not self._vigente(meta) or not vigente_continuo() or not causa_vigente():
+                        interrompido_por_causa = True
+                        return {"ok": False, "motivo": "rota_continua_encerrada"}
+                    em_execucao_continua = True
+                    kwargs_movimento["rota_continua"] = True
+                    kwargs_movimento["limite_rota_continua_s"] = janela_passeio_s
+                if gesto.angulo_graus is not None:
+                    kwargs_movimento["angulo_graus"] = gesto.angulo_graus
                 self._fase_intencao(identidade, "gesticulando", estado="executando")
                 retorno = self.corpo.transporte.mover_corpo(*motores, validar_inicio=validar, **kwargs_movimento)
                 retorno = self.corpo.confirmar_receipt(retorno, "CORPO_MOVER")
@@ -955,10 +1254,12 @@ class CompanhiaCorporalRuntime:
                                              and self._vigente(meta) and not causa_vigente())
                     return {**retorno, "confirmado": False, "gesto": gesto.nome,
                             "receipts_movimentos": receipts}
-            acomodacao = expressar(2)
-            return {"ok": acomodacao.get("ok") is True, "confirmado": acomodacao.get("ok") is True, "gesto": gesto.nome,
+            acomodacao = (expressar(2, -primeiro_e, -primeiro_d, 850)
+                          if expressar_passeio and gesto.angulo_graus is not None else expressar(2))
+            ok = not coordenar or acomodacao.get("ok") is True
+            return {"ok": ok, "confirmado": ok, "gesto": gesto.nome,
                     "acomodacao": acomodacao,
-                    "receipts_movimentos": receipts, "prova_rotacao": False}
+                    "receipts_movimentos": receipts, "prova_rotacao": any(r.get("prova_rotacao") is True for r in receipts)}
 
         falha_gesto = False
         try:
@@ -967,7 +1268,7 @@ class CompanhiaCorporalRuntime:
             retorno = {"ok": False, "status": "falha_coordenador_corporal", "motivo": type(erro).__name__}
         if not retorno.get("ok"):
             detalhe = (receipts_mente[-1] if receipts_mente and not receipts_mente[-1].get("ok")
-                       else ultimo_receipt_expressao if not ultimo_receipt_expressao.get("ok") else {})
+                       else ultimo_receipt_expressao if coordenar and not ultimo_receipt_expressao.get("ok") else {})
             if detalhe.get("motivo"):
                 retorno = {**retorno, "motivo": detalhe["motivo"]}
         if not retorno.get("ok") and receipts_mente and receipts_mente[-1].get("interrompido_por_protecao") is True:
@@ -978,8 +1279,25 @@ class CompanhiaCorporalRuntime:
                 "protecao": receipts_mente[-1].get("protecao"), "receipts_movimentos": receipts_mente}
         with self._lock:
             cedendo_ao_manual = bool(self._ordens_manuais)
+            if (exploracao_chao and not retorno.get("ok") and self._concessao
+                    and self._concessao["id"] == c["id"]):
+                self._concessao["tracao_no_ciclo_ms"] = 0
         if not retorno.get("ok") and cedendo_ao_manual:
             retorno = {**retorno, "motivo": "movimento_manual_prioritario", "cancelado": True}
+        elif (rota_continua and not retorno.get("ok") and receipts_mente
+                and receipts_mente[-1].get("parada_confirmada") is True
+                and retorno.get("motivo") in {"rota_continua_encerrada", "rota_fim:ROTA_SEM_RETORNO",
+                                              "rota_fim:ROTA_SENSOR", "rota_fim:ROTA_GUARDA",
+                                              "rota_fim:MANUSEIO"}):
+            retorno = {**retorno, "cancelado": True, "status": "cancelado"}
+            with self._lock:
+                if self._concessao and self._concessao["id"] == c["id"]:
+                    self._concessao["tracao_no_ciclo_ms"] = 0
+                    espera=4 if retorno.get("motivo")=="rota_continua_encerrada" else .8
+                    self._concessao["proximo_passeio"] = self.monotonic() + espera
+                    if espera>=4:
+                        self._concessao["pausa_intencional_ate"]=self._concessao["proximo_passeio"]
+                    self._motivo = str(retorno.get("motivo"))
         elif not retorno.get("ok"):
             causa_substituida = interrompido_por_causa and self._vigente(meta)
             falha = not self._revogada.is_set() and not causa_substituida
@@ -991,7 +1309,9 @@ class CompanhiaCorporalRuntime:
                     self._observado = retrato  # Não retoma a emoção interrompida ao liberar a superfície.
                     self._motivo = "interrompido_por_protecao"
                     if self._concessao:
-                        self._concessao["proximo_passeio"] = self.monotonic() + 8
+                        self._concessao["proximo_passeio"] = self.monotonic() + (0 if exploracao_chao else 8)
+                        if exploracao_chao and retorno.get("risco_detectado")=="OBSTACULO":
+                            self._concessao["recuperar_parede_ate"]=self.monotonic()+8
             elif not causa_substituida:
                 d=self.corpo.transporte.diagnostico()
                 conexao_perdida=(d.get("aplicacao_confirmada") is not True or d.get("sessao")!=c["sessao"])
@@ -1006,7 +1326,12 @@ class CompanhiaCorporalRuntime:
             else:
                 with self._lock:
                     self._motivo = "gesto_interrompido_por_nova_expressao"
-            self.corpo.transporte.parar_corpo()
+            # O executor de movimento ja emitiu STOP e confirmou SACK.
+            # Repetir STOP aqui cancela uma busca SENTRY que acabou de rearmar.
+            # Sem receipt correlacionado ou em falha tecnica, manter o corte.
+            parada_confirmada=bool(receipts_mente and receipts_mente[-1].get("parada_confirmada") is True)
+            if not (protecao_interrompeu and parada_confirmada):
+                self.corpo.transporte.parar_corpo()
             if falha and callable(self.corpo.observar_resultado_cb):
                 self.corpo.observar_resultado_cb({**retorno, "status": "falha_gesto_corporal", "origem": "executor"})
             if falha and callable(self.corpo.registrar_falha_cb):
@@ -1026,8 +1351,26 @@ class CompanhiaCorporalRuntime:
             # O sossego começa depois da coreografia, não durante ela.
             with self._lock:
                 if self._concessao and self._concessao["id"] == c["id"]:
-                    self._concessao["ultimo_fim_gesto"] = self.monotonic()
-                    self._concessao["proximo_passeio"] = self.monotonic() + pausas[self._passeios % len(pausas)]
+                    agora_fim = self.monotonic()
+                    self._concessao["ultimo_fim_gesto"] = agora_fim
+                    pausa = pausas[self._passeios % len(pausas)]
+                    if rota_continua:
+                        ultimo=receipts_mente[-1] if receipts_mente else {}
+                        observado=max(0,min(25,ultimo.get("duracao_sessao_observada_ms",0)/1000))
+                        pausa=pausa_apos_passeio(observado,ritmo,retrato[0])
+                        self._concessao["tracao_no_ciclo_ms"]=0
+                        self._concessao["giro_exploracao_pendente"]=False
+                        self._concessao["pausa_intencional_ate"]=agora_fim+pausa
+                    elif exploracao_chao:
+                        tracao = c.get("tracao_no_ciclo_ms", 0)
+                        if gesto.angulo_graus is None:
+                            tracao += gesto.movimentos[0][2]
+                        continua = tracao < TRACAO_CICLO_EXPLORACAO_MS
+                        self._concessao["tracao_no_ciclo_ms"] = tracao if continua else 0
+                        self._concessao["giro_exploracao_pendente"] = not continua
+                        if continua:
+                            pausa = 0
+                    self._concessao["proximo_passeio"] = agora_fim + pausa
                     self._falhas_tecnicas_consecutivas = 0
         self._publicar()
         return retorno

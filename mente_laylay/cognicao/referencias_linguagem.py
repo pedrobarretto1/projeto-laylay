@@ -513,6 +513,23 @@ def pedido_repeticao_literal_da_fala(texto: str) -> bool:
     ))
 
 
+def ancora_citacao_publicada_assistente(texto: str) -> str:
+    """Identifica o antecedente pedido numa reprodução literal de fala própria."""
+    from mente_laylay.cognicao.normalizacao_linguagem import normalizar_texto_basico
+
+    base = normalizar_texto_basico(texto_fora_de_citacoes(texto)).strip(' .!?')
+    pedido = re.fullmatch(
+        r'(?:qual foi (?:exatamente )?(?:a )?(?:sua|tua) (?:resposta|fala|frase)'
+        r'|o que voce (?:respondeu|disse|falou)(?: exatamente)?)'
+        r' quando eu (?:sugeri|perguntei|falei|disse|comentei|pedi) ([^.!?;]+)'
+        r'\?\s*(?:cite|repita|reproduza) (?:literalmente )?(?:a |sua |tua )?'
+        r'(?:fala|resposta|frase)(?: que voce (?:realmente )?(?:publicou|disse|deu))?'
+        r'(?: literalmente)?',
+        base,
+    )
+    return pedido[1].strip() if pedido else ''
+
+
 def pedido_retomada_fala_assistente(texto: str) -> bool:
     """Reprodução ou consulta retrospectiva à fala da interlocutora.
 

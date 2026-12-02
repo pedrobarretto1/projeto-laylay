@@ -112,7 +112,8 @@ def _intencao_deterministica_tem_alvo_explicito(resultado: Any, texto: str) -> b
     if not isinstance(resultado, dict):
         return False
     intent = _normalizar_intent(resultado)
-    params = resultado.get("params") if isinstance(resultado.get("params"), dict) else {}
+    params_bruto = resultado.get("params")
+    params = params_bruto if isinstance(params_bruto, dict) else {}
     alvo = str(
         params.get("alvo") or params.get("nome_app") or params.get("url")
         or params.get("site") or params.get("nome") or params.get("pasta")
@@ -954,7 +955,8 @@ class CicloComandosRuntime:
                 # Ações autônomas e serviços em background não podem herdar o
                 # cache de uma conversa que já terminou.
                 return None
-        params = resultado.get("params") if isinstance(resultado.get("params"), dict) else {}
+        params_bruto = resultado.get("params")
+        params = params_bruto if isinstance(params_bruto, dict) else {}
         assinatura = json.dumps(
             {
                 "intent": intent,

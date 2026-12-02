@@ -45,7 +45,7 @@ class RotuloElidido(QLabel):
         super().__init__()
         self._texto_completo = ""
         self.setMinimumWidth(0)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.definir_texto(texto)
 
     @property
@@ -63,7 +63,7 @@ class RotuloElidido(QLabel):
 
     def _atualizar(self) -> None:
         QLabel.setText(self, self.fontMetrics().elidedText(
-            self._texto_completo, Qt.ElideRight,
+            self._texto_completo, Qt.TextElideMode.ElideRight,
             max(0, self.contentsRect().width()),
         ))
 
@@ -91,12 +91,12 @@ class IndicadorFaixaTocando(QWidget):
         for indice in range(len(self._alturas)):
             self._sortear_alvo(indice)
         self.setFixedSize(24, 24)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAccessibleName("Faixa tocando")
         self._timer = QTimer(self)
         # 20 FPS são suficientes para este desenho de 24 px parecer contínuo,
         # sem manter o event loop ocupado como uma animação de alta frequência.
-        self._timer.setTimerType(Qt.PreciseTimer)
+        self._timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._timer.setInterval(50)
         self._timer.timeout.connect(self._avancar)
 
@@ -179,8 +179,8 @@ class IndicadorFaixaTocando(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802
         del event
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(Qt.NoPen)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor("#1ED760"))
         alturas = self._alturas_atuais()
         base = 18.0
@@ -222,8 +222,8 @@ class FaixaPlaylistRow(QFrame):
         self._animacao_pulso: QPropertyAnimation | None = None
         self.setObjectName("playlistTrackRow")
         self.setProperty("interactive", False)
-        self.setFocusPolicy(Qt.StrongFocus)
-        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName(
             f"Faixa {indice + 1}: {item.get('title') or 'sem título'}"
         )
@@ -239,7 +239,7 @@ class FaixaPlaylistRow(QFrame):
         controle.setContentsMargins(0, 0, 0, 0)
         self.numero = QLabel(str(indice + 1))
         self.numero.setObjectName("playlistTrackNumber")
-        self.numero.setAlignment(Qt.AlignCenter)
+        self.numero.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.play = QToolButton()
         self.play.setObjectName("playlistTrackPlay")
         self.play.setIcon(icone_terminal("play"))
@@ -262,7 +262,7 @@ class FaixaPlaylistRow(QFrame):
         layout.addWidget(self.controle_slot)
 
         self.capa = CapaMusicaGenerica(40)
-        self.capa.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.capa.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.capa.definir_titulo(str(item.get("title") or ""))
         self.capa.carregar(str(item.get("artwork_url") or ""))
         layout.addWidget(self.capa)
@@ -272,10 +272,10 @@ class FaixaPlaylistRow(QFrame):
         identidade.setSpacing(0)
         self.titulo = RotuloElidido(str(item.get("title") or "Faixa sem título"))
         self.titulo.setObjectName("playlistTrackTitle")
-        self.titulo.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.titulo.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.meta = RotuloElidido("Vídeo do YouTube")
         self.meta.setObjectName("playlistTrackMeta")
-        self.meta.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.meta.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         identidade.addWidget(self.titulo)
         identidade.addWidget(self.meta)
         layout.addLayout(identidade, 1)
@@ -284,11 +284,11 @@ class FaixaPlaylistRow(QFrame):
         self.canal.setObjectName("playlistTrackChannel")
         self.canal.setMinimumWidth(0)
         self.canal.setMaximumWidth(200)
-        self.canal.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        self.canal.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         self.canal.setAccessibleName(
             f"Canal: {item.get('channel') or 'não informado'}"
         )
-        self.canal.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.canal.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         layout.addWidget(self.canal, 0)
 
         self.adicionada = QLabel(str(item.get("added_at") or "—"))
@@ -299,18 +299,18 @@ class FaixaPlaylistRow(QFrame):
         self.adicionada.setAccessibleName(
             f"Adicionada em: {item.get('added_at') or 'não informado'}"
         )
-        self.adicionada.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.adicionada.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         layout.addWidget(self.adicionada)
 
         self.duracao = QLabel(_tempo(item.get("duration_seconds")))
         self.duracao.setObjectName("playlistTrackDuration")
-        self.duracao.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.duracao.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.duracao.setFixedWidth(58)
         self.duracao.setToolTip(_tempo(item.get("duration_seconds")))
         self.duracao.setAccessibleName(
             f"Duração: {_tempo(item.get('duration_seconds'))}"
         )
-        self.duracao.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.duracao.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         layout.addWidget(self.duracao)
 
         self.menu_slot = QWidget()
@@ -320,7 +320,7 @@ class FaixaPlaylistRow(QFrame):
         self.menu = QToolButton()
         self.menu.setObjectName("playlistTrackMenu")
         self.menu.setText("•••")
-        self.menu.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.menu.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         self.menu.setFixedSize(24, 24)
         self.menu.setAccessibleName(
             f"Opções para {item.get('title') or 'faixa'}"
@@ -328,7 +328,7 @@ class FaixaPlaylistRow(QFrame):
         self.menu.setToolTip(
             f"Ações para {item.get('title') or 'esta faixa'}"
         )
-        self.menu.setPopupMode(QToolButton.InstantPopup)
+        self.menu.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         opcoes = QMenu(self.menu)
         self.menu.setMenu(opcoes)
         for texto, operacao in (
@@ -431,9 +431,9 @@ class FaixaPlaylistRow(QFrame):
 
     def focusInEvent(self, event) -> None:  # noqa: N802
         self._foco_teclado = event.reason() in {
-            Qt.TabFocusReason,
-            Qt.BacktabFocusReason,
-            Qt.ShortcutFocusReason,
+            Qt.FocusReason.TabFocusReason,
+            Qt.FocusReason.BacktabFocusReason,
+            Qt.FocusReason.ShortcutFocusReason,
         }
         self.selecionada.emit(self.indice)
         super().focusInEvent(event)
@@ -445,14 +445,14 @@ class FaixaPlaylistRow(QFrame):
         self._atualizar_interacao()
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             self._foco_teclado = False
-            self.setFocus(Qt.MouseFocusReason)
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
             self.selecionada.emit(self.indice)
         super().mousePressEvent(event)
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
-        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
             self.tocar_solicitado.emit(self.item)
             event.accept()
             return
@@ -507,7 +507,7 @@ class FaixaPlaylistRow(QFrame):
         animacao.setDuration(140)
         animacao.setStartValue(self._intensidade_hover)
         animacao.setEndValue(destino)
-        animacao.setEasingCurve(QEasingCurve.OutCubic)
+        animacao.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._animacao_hover = animacao
 
         def finalizar() -> None:
@@ -534,7 +534,7 @@ class FaixaPlaylistRow(QFrame):
         animacao.setStartValue(0.0)
         animacao.setKeyValueAt(0.32, 1.0)
         animacao.setEndValue(0.0)
-        animacao.setEasingCurve(QEasingCurve.OutCubic)
+        animacao.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._animacao_pulso = animacao
 
         def finalizar() -> None:
@@ -551,8 +551,8 @@ class FaixaPlaylistRow(QFrame):
         if self._intensidade_hover <= 0 and self._intensidade_pulso <= 0:
             return
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(Qt.NoPen)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
         area = self.rect().adjusted(0, 0, -1, -1)
         if self._intensidade_hover > 0:
             cor_hover = QColor("#18212B")
@@ -602,7 +602,7 @@ class SeletorDestinosPlaylist(QFrame):
         self.fechar.setFixedSize(32, 32)
         self.fechar.setAccessibleName("Cancelar escolha de playlists")
         self.fechar.clicked.connect(self.cancelado)
-        topo.addWidget(self.fechar, 0, Qt.AlignTop)
+        topo.addWidget(self.fechar, 0, Qt.AlignmentFlag.AlignTop)
         raiz.addLayout(topo)
 
         faixa = QFrame()
@@ -645,7 +645,7 @@ class SeletorDestinosPlaylist(QFrame):
         self.lista.setObjectName("playlistDestinationList")
         self.lista.setUniformItemSizes(True)
         self.lista.setAlternatingRowColors(False)
-        self.lista.setSelectionMode(QAbstractItemView.NoSelection)
+        self.lista.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.lista.itemChanged.connect(lambda _item: self._atualizar_resumo())
         raiz.addWidget(self.lista, 1)
 
@@ -705,12 +705,12 @@ class SeletorDestinosPlaylist(QFrame):
             quantidade = max(0, int(item_catalogo.get("count") or 0))
             sufixo = f"{quantidade} faixa{'s' if quantidade != 1 else ''}"
             item = QListWidgetItem(f"{nome}\n{sufixo}")
-            item.setData(Qt.UserRole, nome)
-            item.setData(Qt.UserRole + 1, nome.casefold())
+            item.setData(Qt.ItemDataRole.UserRole, nome)
+            item.setData(Qt.ItemDataRole.UserRole + 1, nome.casefold())
             item.setFlags(
-                Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable
+                Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsSelectable
             )
-            item.setCheckState(Qt.Unchecked)
+            item.setCheckState(Qt.CheckState.Unchecked)
             item.setSizeHint(QSize(0, 54))
             item.setToolTip(f"Selecionar {nome} como destino")
             self.lista.addItem(item)
@@ -723,13 +723,13 @@ class SeletorDestinosPlaylist(QFrame):
         )
         self._atualizar_resumo()
         self.show()
-        self.busca.setFocus(Qt.OtherFocusReason)
+        self.busca.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def destinos_selecionados(self) -> list[str]:
         return [
-            str(self.lista.item(indice).data(Qt.UserRole) or "")
+            str(self.lista.item(indice).data(Qt.ItemDataRole.UserRole) or "")
             for indice in range(self.lista.count())
-            if self.lista.item(indice).checkState() == Qt.Checked
+            if self.lista.item(indice).checkState() == Qt.CheckState.Checked
         ]
 
     def _filtrar(self, texto: str) -> None:
@@ -738,7 +738,7 @@ class SeletorDestinosPlaylist(QFrame):
             item = self.lista.item(indice)
             item.setHidden(
                 bool(consulta and consulta not in str(
-                    item.data(Qt.UserRole + 1) or ""
+                    item.data(Qt.ItemDataRole.UserRole + 1) or ""
                 ))
             )
 
@@ -747,14 +747,14 @@ class SeletorDestinosPlaylist(QFrame):
         for indice in range(self.lista.count()):
             item = self.lista.item(indice)
             if not item.isHidden():
-                item.setCheckState(Qt.Checked)
+                item.setCheckState(Qt.CheckState.Checked)
         self.lista.blockSignals(False)
         self._atualizar_resumo()
 
     def _limpar_selecao(self) -> None:
         self.lista.blockSignals(True)
         for indice in range(self.lista.count()):
-            self.lista.item(indice).setCheckState(Qt.Unchecked)
+            self.lista.item(indice).setCheckState(Qt.CheckState.Unchecked)
         self.lista.blockSignals(False)
         self._atualizar_resumo()
 
@@ -817,7 +817,7 @@ class PlaylistDetalhe(QWidget):
         self.conteudo = QWidget()
         self.conteudo.setObjectName("playlistContent")
         self.conteudo.setMaximumWidth(1260)
-        self.conteudo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.conteudo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.pagina_layout.addStretch(1)
         self.pagina_layout.addWidget(self.conteudo, 100)
         self.pagina_layout.addStretch(1)
@@ -832,7 +832,7 @@ class PlaylistDetalhe(QWidget):
         self.voltar.setText("Voltar")
         self.voltar.setAccessibleName("Voltar à lista de playlists")
         self.voltar.setToolTip("Voltar à lista de playlists")
-        self.voltar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.voltar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.voltar.setFixedHeight(30)
         self.voltar.clicked.connect(self._voltar_contextual)
         topo.addWidget(self.voltar)
@@ -849,7 +849,7 @@ class PlaylistDetalhe(QWidget):
         self.hero.setObjectName("playlistHero")
         # O sizeHint do hero amplo não pode impedir a janela de alcançar 375 px;
         # o resize troca capa/título para a densidade estreita antes de comprimir.
-        self.hero.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.hero.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.hero_layout = QHBoxLayout(self.hero)
         self.hero_layout.setContentsMargins(12, 12, 12, 12)
         self.hero_layout.setSpacing(12)
@@ -886,8 +886,8 @@ class PlaylistDetalhe(QWidget):
         self.mais_acoes = QToolButton()
         self.mais_acoes.setObjectName("playlistMoreActions")
         self.mais_acoes.setText("•••")
-        self.mais_acoes.setToolButtonStyle(Qt.ToolButtonTextOnly)
-        self.mais_acoes.setPopupMode(QToolButton.InstantPopup)
+        self.mais_acoes.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.mais_acoes.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.mais_acoes.setFixedWidth(38)
         self.mais_acoes.setAccessibleName("Mais opções da playlist")
         self.mais_acoes.setToolTip("Adicionar faixa e gerenciar a capa")
@@ -908,7 +908,7 @@ class PlaylistDetalhe(QWidget):
             botao.setAccessibleName(nome_acessivel)
             botao.setToolTip(dica)
             botao.setMinimumWidth(0)
-            botao.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
+            botao.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
             botao.setFixedHeight(34)
         # Os botões continuam sendo os pontos funcionais e acessíveis; as três
         # ações menos frequentes são expostas pelo menu sem duplicar contratos.
@@ -948,7 +948,7 @@ class PlaylistDetalhe(QWidget):
         self.cabecalho_faixas.setObjectName("playlistTracksHeader")
         self.cabecalho_faixas.setMinimumWidth(0)
         self.cabecalho_faixas.setSizePolicy(
-            QSizePolicy.Ignored, QSizePolicy.Fixed,
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed,
         )
         cabecalho_layout = QHBoxLayout(self.cabecalho_faixas)
         cabecalho_layout.setContentsMargins(8, 0, 8, 0)
@@ -964,7 +964,7 @@ class PlaylistDetalhe(QWidget):
         self.cabecalho_adicionada.setFixedWidth(88)
         self.cabecalho_duracao = QLabel("DURAÇÃO")
         self.cabecalho_duracao.setFixedWidth(58)
-        self.cabecalho_duracao.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.cabecalho_duracao.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.cabecalho_menu = QWidget()
         self.cabecalho_menu.setFixedWidth(24)
         for rotulo_cabecalho in (
@@ -986,26 +986,26 @@ class PlaylistDetalhe(QWidget):
         self.estado = QLabel("Selecione uma playlist para ver as faixas.")
         self.estado.setObjectName("playlistDetailState")
         self.estado.setMinimumWidth(0)
-        self.estado.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.estado.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.raiz.addWidget(self.estado)
         self.tabela = QTableWidget(0, 6)
         self.tabela.setObjectName("playlistTracks")
         self.tabela.horizontalHeader().hide()
         self.tabela.verticalHeader().hide()
-        self.tabela.setSelectionMode(QAbstractItemView.NoSelection)
-        self.tabela.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.tabela.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.tabela.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.tabela.setShowGrid(False)
-        self.tabela.setFrameShape(QFrame.NoFrame)
-        self.tabela.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.tabela.setFrameShape(QFrame.Shape.NoFrame)
+        self.tabela.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         cabecalho = self.tabela.horizontalHeader()
-        cabecalho.setSectionResizeMode(0, QHeaderView.Stretch)
+        cabecalho.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for coluna in range(1, 6):
             self.tabela.setColumnHidden(coluna, True)
         self.raiz.addWidget(self.tabela, 1)
         self.mais = QPushButton("Carregar mais")
         self.mais.clicked.connect(lambda: self.solicitar_detalhe(reiniciar=False))
         self.mais.hide()
-        self.raiz.addWidget(self.mais, 0, Qt.AlignHCenter)
+        self.raiz.addWidget(self.mais, 0, Qt.AlignmentFlag.AlignHCenter)
 
         self.player = QFrame()
         self.player.setObjectName("playlistObservedPlayer")
@@ -1019,7 +1019,7 @@ class PlaylistDetalhe(QWidget):
         self.player_identidade.setObjectName("playlistPlayerIdentity")
         self.player_identidade.setMinimumWidth(0)
         self.player_identidade.setSizePolicy(
-            QSizePolicy.Ignored, QSizePolicy.Preferred,
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred,
         )
         self.player_identidade_layout = QHBoxLayout(self.player_identidade)
         self.player_identidade_layout.setContentsMargins(0, 0, 0, 0)
@@ -1070,7 +1070,7 @@ class PlaylistDetalhe(QWidget):
         progresso.setSpacing(6)
         self.player_tempo_atual = QLabel("0:00")
         self.player_tempo_atual.setObjectName("playlistPlayerTime")
-        self.player_tempo_atual.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.player_tempo_atual.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.player_tempo_atual.setFixedWidth(34)
         self.player_progresso = QProgressBar()
         self.player_progresso.setObjectName("playlistObservedProgress")
@@ -1086,7 +1086,7 @@ class PlaylistDetalhe(QWidget):
 
         self.player_estado = QLabel("PAUSADA")
         self.player_estado.setObjectName("playlistPlayerState")
-        self.player_estado.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.player_estado.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.player_estado.setAccessibleName("Estado da reprodução observada")
         controles_player = (
             (self.player_anterior, "Faixa anterior", "Voltar para a faixa anterior"),
@@ -1428,7 +1428,7 @@ class PlaylistDetalhe(QWidget):
             if QMessageBox.question(
                 self, "Confirmar alteração",
                 f"Deseja remover “{item.get('title') or 'faixa'}” desta playlist?",
-            ) != QMessageBox.Yes:
+            ) != QMessageBox.StandardButton.Yes:
                 return
         self._requisitar(operacao, **dados)
 
@@ -1790,12 +1790,12 @@ class PlaylistDetalhe(QWidget):
         saida.setDuration(75)
         saida.setStartValue(1.0)
         saida.setEndValue(0.18)
-        saida.setEasingCurve(QEasingCurve.OutCubic)
+        saida.setEasingCurve(QEasingCurve.Type.OutCubic)
         entrada = QPropertyAnimation(efeito, b"opacity", grupo)
         entrada.setDuration(115)
         entrada.setStartValue(0.18)
         entrada.setEndValue(1.0)
-        entrada.setEasingCurve(QEasingCurve.OutCubic)
+        entrada.setEasingCurve(QEasingCurve.Type.OutCubic)
         saida.finished.connect(
             lambda: self._aplicar_identidade_player(identidade_visual),
         )
@@ -1852,7 +1852,7 @@ class PlaylistDetalhe(QWidget):
             opacidade.setDuration(210 if indice == 0 else 165)
             opacidade.setStartValue(0.0 if indice == 0 else 0.16)
             opacidade.setEndValue(1.0)
-            opacidade.setEasingCurve(QEasingCurve.OutCubic)
+            opacidade.setEasingCurve(QEasingCurve.Type.OutCubic)
             etapa.addAnimation(opacidade)
             grupo.addAnimation(etapa)
         self._animacao_entrada = grupo

@@ -1,4 +1,5 @@
 from pathlib import Path
+from shutil import copytree
 from threading import Thread
 import math
 import time
@@ -21,6 +22,15 @@ def passeio_da_bancada():
         yield
 
 
+@pytest.fixture(params=["bancada", "exploracao_chao"])
+def perfil_passeio(request):
+    if request.param == "bancada":
+        with perfil_passeio_virtual(ambiente_laylay_virtual(8766, bytes(32))):
+            yield request.param
+    else:
+        yield request.param
+
+
 def test_perfil_virtual_nao_herda_nem_altera_montagem_fisica(tmp_path):
     caminho = tmp_path / "configuracao.env"
     original = "LAYLAY_CORPO_PERFIL=rodas_suspensas\n"
@@ -36,8 +46,96 @@ def test_perfil_virtual_nao_herda_nem_altera_montagem_fisica(tmp_path):
     assert caminho.read_text(encoding="utf-8") == original
 
 
-def test_passeio_em_area_livre_desloca_o_corpo_virtual_e_preserva_stop(tmp_path, monkeypatch, passeio_da_bancada):
-    bancada = Bancada(Path("firmware/rosto_laylay").resolve(), tmp_path)
+def test_perfil_de_exploracao_e_selecionado_na_configuracao_real(tmp_path):
+    configuracao = ConfiguracaoAplicacaoRuntime(raiz=tmp_path)
+    resultado = configuracao.definir_perfil_corporal("exploracao_chao")
+    assert resultado["saved"] and resultado["restart_required"]
+    assert configuracao.perfil_corporal() == "exploracao_chao"
+
+
+def test_ritmo_virtual_reserva_a_duracao_da_proxima_manobra(passeio_da_bancada):
+    from mente_laylay.cognicao import decisao_corporal
+
+    ritmo = {"espaco_medido_na_bancada": True, "motor_ms_60s": 20000,
+             "duracao_proximo_passeio_ms": 3400}
+    assert decisao_corporal._decidir_ritmo(ritmo, 0, 1, 1).permite_movimento
+    ritmo["motor_ms_60s"] = 33000
+    assert not decisao_corporal._decidir_ritmo(ritmo, 0, 1, 1).permite_movimento
+
+
+@pytest.mark.parametrize(("mm", "estado", "fase", "resultado"), [
+    (100, "VALIDA", "PRONTA", "aguardando_superficie_segura"),
+    (99, "VALIDA", "PRONTA", "aguardando_superficie_segura"),
+    (101, "VALIDA", "PRONTA", "passeio_avanco"),
+    (130, "VALIDA", "PRONTA", "passeio_avanco"),
+    (180, "VALIDA", "PRONTA", "passeio_avanco"),
+    (219, "VALIDA", "PRONTA", "passeio_avanco"),
+    (220, "VALIDA", "PRONTA", "passeio_avanco"),
+    (150, "VALIDA", "BLOQUEADA", "aguardando_superficie_segura"),
+    (300, "EXPIRADA", "PRONTA", "aguardando_leitura_frontal"),
+    (None, "INVALIDA", "PRONTA", "aguardando_leitura_frontal"),
+    (None, "ERRO_I2C", "PRONTA", "aguardando_leitura_frontal"),
+    (None, "AUSENTE", "PRONTA", "aguardando_leitura_frontal"),
+])
+def test_passeio_respeita_leitura_valida_e_limite_da_protecao(mm, estado, fase, resultado):
+    companhia = criar_corpo_motor_runtime(transporte=object(), perfil_corporal="exploracao_chao").companhia
+    diagnostico = {
+        "sensores": {
+            "recente": True,
+            "leituras": {"frente": {"estado": estado, "mm": mm, "idade_ms": 20, "status": 2 if estado == "INVALIDA" else 0}},
+            "protecao": {"recente": True, "risco": "NENHUM", "fase": fase, "limite_obstaculo_mm": 100},
+        },
+        "imu": {"recente": True, "manuseio": "ESTAVEL", "bloqueio_manuseio": False, "suportado": True},
+        "motor": {"duracao_maxima_ms": 5000},
+    }
+    gesto, bloqueio = companhia._planejar_passeio_chao(diagnostico, giro_pendente=True)
+    assert (gesto.nome if gesto else bloqueio) == resultado
+    if gesto:
+        assert not bloqueio
+        assert all(e > 0 and d > 0 and ms >= 3200 for e, d, ms in gesto.movimentos)
+    else:
+        for indice in range(8):
+            companhia._passeios = indice
+            assert companhia._planejar_passeio_chao(diagnostico) == (None, resultado)
+
+
+@pytest.mark.parametrize(("estado_esp", "idade_esp", "mm_esp", "risco", "resultado"), [
+    ("VALIDA", 50, 180, "NENHUM", "aguardando_leitura_frontal"),
+    ("INVALIDA", 50, None, "NENHUM", "aguardando_leitura_frontal"),
+    ("VALIDA", 50, 90, "NENHUM", "aguardando_superficie_segura"),
+    ("EXPIRADA", 400, None, "FALHA_FRENTE", "aguardando_leitura_frontal"),
+    ("VALIDA", 180, 180, "NENHUM", "aguardando_leitura_frontal"),
+    ("ERRO_I2C", 50, None, "FALHA_FRENTE", "aguardando_leitura_frontal"),
+    ("INVALIDA", 50, None, "FALHA_FRENTE", "aguardando_leitura_frontal"),
+])
+def test_passeio_distingue_atraso_host_de_falha_local(estado_esp, idade_esp, mm_esp, risco, resultado):
+    companhia = criar_corpo_motor_runtime(transporte=object(), perfil_corporal="exploracao_chao").companhia
+    diagnostico = {
+        "sensores": {"recente": True, "leituras": {"frente": {
+            "estado": "EXPIRADA", "mm": None, "idade_ms": 350,
+            "estado_esp": estado_esp, "idade_esp_ms": idade_esp, "mm_esp": mm_esp, "status": 2}},
+            "protecao": {"recente": True, "risco": risco, "fase": "PRONTA", "limite_obstaculo_mm": 100}},
+        "imu": {"recente": True, "manuseio": "ESTAVEL", "bloqueio_manuseio": False},
+    }
+    gesto, motivo = companhia._planejar_passeio_chao(diagnostico)
+    assert (gesto.nome if gesto else motivo) == resultado
+    assert gesto is None
+
+
+def test_passeio_de_chao_alterna_curvas_abertas_e_fechadas_sem_girar_no_lugar():
+    from mente_laylay.autonomia.companhia_corporal import PASSEIOS_EXPLORACAO
+
+    velocidades = [(e, d) for gesto in PASSEIOS_EXPLORACAO for e, d, _ in gesto.movimentos]
+    curva_direita = {e - d for e, d in velocidades if e > d}
+    curva_esquerda = {d - e for e, d in velocidades if d > e}
+    assert len(curva_direita) >= 2 and len(curva_esquerda) >= 2
+    assert all(min(e, d) >= 170 for e, d in velocidades)
+
+
+def test_passeio_em_area_livre_desloca_o_corpo_virtual_e_preserva_stop(tmp_path, monkeypatch, perfil_passeio):
+    sketch = Path(__file__).resolve().parents[1] / "firmware_edicao/rosto_laylay"
+    copytree(sketch, tmp_path / "firmware_edicao/rosto_laylay")
+    bancada = Bancada(sketch, tmp_path)
     servidor = ServidorCorpo(("127.0.0.1", 0), ClienteCorpo)
     servidor.bancada = bancada
     Thread(target=servidor.serve_forever, daemon=True).start()
@@ -56,7 +154,8 @@ def test_passeio_em_area_livre_desloca_o_corpo_virtual_e_preserva_stop(tmp_path,
     )
     agora = [time.monotonic()]
     atencao = [False]
-    (tmp_path / "configuracao.env").write_text("LAYLAY_CORPO_PERFIL=rodas_suspensas\n", encoding="utf-8")
+    perfil_salvo = "rodas_suspensas" if perfil_passeio == "bancada" else perfil_passeio
+    (tmp_path / "configuracao.env").write_text(f"LAYLAY_CORPO_PERFIL={perfil_salvo}\n", encoding="utf-8")
     configuracao = ConfiguracaoAplicacaoRuntime(raiz=tmp_path)
     corpo = criar_corpo_motor_runtime(
         transporte=transporte, estado=estado, monotonic=lambda: agora[0],
@@ -83,18 +182,31 @@ def test_passeio_em_area_livre_desloca_o_corpo_virtual_e_preserva_stop(tmp_path,
             time.sleep(.08)
         assert transporte.diagnostico()["imu"]["estado"] == "PRONTA"
         assert transporte.diagnostico()["transporte"] == "simulado"
+        assert companhia.perfil_corporal == perfil_passeio
         assert companhia.processar()["passeio_ativado"]
         assert not companhia.processar()["ok"]
         y_antes = bancada.cena.corpo.y
         agora[0] += 8.1
+        if perfil_passeio == "exploracao_chao":
+            assert transporte.diagnostico()["sensores"]["leituras"]["frente"]["estado"] == "INVALIDA"
+            espera_frente = companhia.processar()
+            assert not espera_frente["ok"] and espera_frente["em_observacao"], espera_frente
+            assert companhia.diagnostico()["intencao"]["motivo"] == "aguardando_leitura_frontal"
+            assert y_antes == bancada.cena.corpo.y
+            with bancada.lock:
+                bancada.cena.atualizar({"paredes": [{"x": 32, "y": 5, "largura": 96, "altura": 2}]})
+            time.sleep(.3)
+            assert transporte.sincronizar()
         passeio = companhia.processar()
         assert passeio["ok"], passeio
         deslocamento = y_antes - bancada.cena.corpo.y
-        assert deslocamento > 11, deslocamento
+        assert deslocamento > 20, deslocamento
         x, y, yaw = bancada.cena.corpo.x, bancada.cena.corpo.y, bancada.cena.corpo.yaw
-        agora[0] += 10
-        assert companhia.processar()["em_repouso"]
-        agora[0] += 14
+        agora[0] += 1
+        if perfil_passeio == "exploracao_chao":
+            assert companhia.diagnostico()["tracao_no_ciclo_ms"] == 3400
+        else:
+            assert companhia.processar()["em_repouso"]
         with bancada.lock:
             obstaculo_anterior = {"x": bancada.cena.obstaculo.x, "y": bancada.cena.obstaculo.y}
             angulo = math.radians(yaw)
@@ -104,29 +216,124 @@ def test_passeio_em_area_livre_desloca_o_corpo_virtual_e_preserva_stop(tmp_path,
         assert transporte.sincronizar()
         frente = transporte.diagnostico()["sensores"]["leituras"]["frente"]
         assert 120 < frente["mm"] < 220, frente
-        sem_espaco = companhia.processar()
-        assert sem_espaco["em_repouso"] and not sem_espaco["movimento_executado"], sem_espaco
+        agora[0] += 2.4
+        if perfil_passeio == "exploracao_chao":
+            gesto, bloqueio = companhia._planejar_passeio_chao(transporte.diagnostico())
+            assert not bloqueio
+            assert gesto.movimentos == ((245, 175, 3200),)
+        else:
+            sem_espaco = companhia.processar()
+            assert sem_espaco["em_repouso"] and not sem_espaco["movimento_executado"], sem_espaco
         with bancada.lock:
             bancada.cena.atualizar({"obstaculo": obstaculo_anterior})
         time.sleep(.3)
         assert transporte.sincronizar()
         curva = companhia.processar()
-        assert curva["ok"], curva
+        assert curva["ok"], (curva, transporte.diagnostico()["sensores"])
+        experiencia = estado.obter_copia("mental", "experiencia_corporal", {})
+        assert experiencia["movimentos"] == [[245, 175, 3200]]
         assert math.hypot(bancada.cena.corpo.x - x, bancada.cena.corpo.y - y) > 5
         assert abs((bancada.cena.corpo.yaw - yaw + 180) % 360 - 180) > 5
-        agora[0] += 24
-        assert companhia.processar()["em_repouso"]
-        atencao[0] = True
-        agora[0] += 120
-        assert transporte.sincronizar()
-        espera = companhia.processar()
-        assert espera["em_observacao"] and not espera["movimento_executado"], espera
+        agora[0] += 1
+        if perfil_passeio == "exploracao_chao":
+            assert companhia.diagnostico()["tracao_no_ciclo_ms"] == 6600
+            agora[0] += 3.4
+        else:
+            assert companhia.processar()["em_repouso"]
+            atencao[0] = True
+            agora[0] += 120
+            assert transporte.sincronizar()
+            espera = companhia.processar()
+            assert espera["em_observacao"] and not espera["movimento_executado"], espera
         assert bancada.retrato()["firmware"]["pwm_esq"] == bancada.retrato()["firmware"]["pwm_dir"] == 0
         assert companhia.diagnostico()["ativa"]
+        # A pausa pertence à interação. A retomada deve ter espaço para
+        # completar a reta mais rápida; o primeiro passeio já levou ao canto.
+        with bancada.lock:
+            bancada.cena.atualizar({"reset": True})
+            bancada.cena.atualizar({"paredes": [{"x": 32, "y": 5, "largura": 96, "altura": 2}]})
+        time.sleep(.3)
         atencao[0] = False
         assert transporte.sincronizar()
         retomada = companhia.processar()
-        assert retomada["ok"], retomada
+        assert retomada["ok"], (retomada, transporte.diagnostico())
+        if perfil_passeio == "exploracao_chao":
+            # Retira o único alvo do alcance do sensor durante um pulso.
+            with bancada.lock:
+                bancada.cena.atualizar({"reset": True, "corpo": {"y": 93}, "paredes": [
+                    {"x": 32, "y": 50, "largura": 96, "altura": 2},
+                ]})
+            limite = time.monotonic() + 6
+            time.sleep(.25)
+            while time.monotonic() < limite:
+                assert transporte.sincronizar()
+                imu = transporte.diagnostico()["imu"]
+                if imu["manuseio"] == "ESTAVEL" and imu["fase_manuseio"] == "TRANQUILA":
+                    break
+                time.sleep(.15)
+            else:
+                pytest.fail(f"Corpo virtual ainda em recomposição: {imu}")
+            agora[0] += 5
+            resultados = []
+            passeio_ativo = Thread(target=lambda: resultados.append(companhia.processar()), daemon=True)
+            passeio_ativo.start()
+            limite = time.monotonic() + 2
+            while time.monotonic() < limite:
+                if bancada.retrato()["firmware"]["pwm_esq"] > 0:
+                    break
+                time.sleep(.025)
+            else:
+                pytest.fail(f"Passeio não aplicou PWM: {resultados}")
+            with bancada.lock:
+                bancada.cena.atualizar({"paredes": []})
+            passeio_ativo.join(timeout=2)
+            assert resultados and not resultados[0]["ok"], resultados
+            motor = transporte.diagnostico()["motor"]
+            assert motor["parada_confirmada"], (resultados, motor)
+            # SACK precede o próximo quadro de telemetria da interface.
+            limite = time.monotonic() + .5
+            while time.monotonic() < limite:
+                firmware = bancada.retrato()["firmware"]
+                if firmware["pwm_esq"] == firmware["pwm_dir"] == 0:
+                    break
+                time.sleep(.02)
+            else:
+                pytest.fail("O PWM permaneceu ativo depois do recibo de parada")
+            assert companhia.diagnostico()["ativa"]
+            with bancada.lock:
+                bancada.cena.atualizar({
+                    "corpo": {"x": 80, "y": 55, "yaw": 0},
+                    "obstaculo": {"x": 140, "y": 100},
+                    "paredes": [
+                        {"x": 38, "y": 13, "largura": 84, "altura": 2},
+                        {"x": 38, "y": 95, "largura": 84, "altura": 2},
+                        {"x": 38, "y": 15, "largura": 2, "altura": 80},
+                        {"x": 120, "y": 15, "largura": 2, "altura": 80},
+                    ],
+                })
+            limite = time.monotonic() + 6
+            while time.monotonic() < limite:
+                time.sleep(.15)
+                assert transporte.sincronizar()
+                diagnostico = transporte.diagnostico()
+                if (not companhia._bloqueio_leituras_exploracao(diagnostico, para_iniciar=True, passeio_longo=True)
+                        and companhia._espaco_para_giro_exploracao(diagnostico)):
+                    break
+            else:
+                pytest.fail(f"Corpo virtual ainda sem espaço ou estabilidade para o giro: {diagnostico}")
+            with companhia._lock:
+                companhia._concessao["giro_exploracao_pendente"] = True
+            agora[0] += 30
+            giro = companhia.processar()
+            assert giro["ok"], (str(giro), companhia.diagnostico()["intencao"].get("motivo"))
+            assert 148 <= (360 - bancada.cena.corpo.yaw) % 360 <= 172
+            receipt_giro = bancada.retrato()["firmware"]["ultima_linha"].split()
+            assert receipt_giro[0] == "TURNEND" and receipt_giro[-2] == "ALVO", receipt_giro
+            assert 14800 <= int(receipt_giro[-1]) <= 17200
+            expressao = transporte.diagnostico()["expressao"]
+            assert expressao["confirmada"] and expressao["fase"] == [7, 2, 1], expressao
+            assert companhia.diagnostico()["tracao_no_ciclo_ms"] == 0
+            assert not companhia._concessao["giro_exploracao_pendente"]
         assert corpo.executar("CORPO_PARAR", {})["ok"]
         agora[0] += 120
         assert not companhia.processar()["ok"]

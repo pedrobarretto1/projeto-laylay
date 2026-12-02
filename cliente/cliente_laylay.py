@@ -193,7 +193,10 @@ def _primeiro_parametro(dados, *nomes, padrao=None):
 
 
 def _endpoint_volume():
-    return AudioUtilities.GetSpeakers().EndpointVolume
+    dispositivo = AudioUtilities.GetSpeakers()
+    if dispositivo is None:
+        raise RuntimeError("O Windows não encontrou uma saída de áudio.")
+    return dispositivo.EndpointVolume
 
 
 def _ajustar_volume_absoluto(dados):
@@ -739,7 +742,7 @@ class ExecutorRemotoPC:
         caixa = (int(largura * 0.72), int(altura * 0.68), largura, altura)
         canto = imagem.crop(caixa).filter(_PILFilter.GaussianBlur(radius=18))
         imagem.paste(canto, caixa)
-        imagem.thumbnail((1280, 720), _PILImg.LANCZOS)
+        imagem.thumbnail((1280, 720), _PILImg.Resampling.LANCZOS)
         buffer = _sio.BytesIO()
         imagem.save(buffer, format="JPEG", quality=60)
         imagem_b64 = _b64.b64encode(buffer.getvalue()).decode("utf-8")

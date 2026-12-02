@@ -7,6 +7,10 @@ LARGURA_ARENA_CM = 160
 ALTURA_ARENA_CM = 110
 AVANCO_SENSOR_CM = 9
 ALCANCE_SENSOR_CM = 65
+RAIO_CORPO_CM = 10
+MAX_PAREDES = 24
+# Diâmetro provisório de 65 mm. A bancada aproxima a velocidade sem carga.
+VELOCIDADE_RODA_CM_S = math.pi * 6.5 * 30 / 60
 
 
 @dataclass
@@ -26,6 +30,32 @@ class Obstaculo:
     raio: float = 6
 
 
+@dataclass(frozen=True)
+class Parede:
+    x: float
+    y: float
+    largura: float
+    altura: float
+
+    def distancia(self, x: float, y: float) -> float:
+        dx = x - limitar(x, self.x, self.x + self.largura)
+        dy = y - limitar(y, self.y, self.y + self.altura)
+        return math.hypot(dx, dy)
+
+    def interceptar(self, x: float, y: float, dx: float, dy: float) -> float:
+        entrada, saida = 0., math.inf
+        for origem, sentido, inicio, tamanho in (
+            (x, dx, self.x, self.largura), (y, dy, self.y, self.altura),
+        ):
+            if abs(sentido) < 1e-9:
+                if not inicio <= origem <= inicio + tamanho:
+                    return math.inf
+                continue
+            a, b = sorted(((inicio - origem) / sentido, (inicio + tamanho - origem) / sentido))
+            entrada, saida = max(entrada, a), min(saida, b)
+        return entrada if entrada <= saida else math.inf
+
+
 def limitar(valor: float, minimo: float, maximo: float) -> float:
     return min(maximo, max(minimo, valor))
 
@@ -34,16 +64,35 @@ class Cena:
     def __init__(self) -> None:
         self.corpo = Corpo()
         self.obstaculo = Obstaculo()
+        self.paredes: list[Parede] = []
         self._anterior = Corpo()
         self._velocidade = (0., 0.)
         self._velocidade_rodas = (0., 0.)
 
     def retrato(self) -> dict:
-        return {"corpo": asdict(self.corpo), "obstaculo": asdict(self.obstaculo)}
+        return {"corpo": asdict(self.corpo), "obstaculo": asdict(self.obstaculo),
+                "paredes": [asdict(parede) for parede in self.paredes]}
 
     def atualizar(self, dados: dict) -> None:
-        if not isinstance(dados, dict) or dados.keys() - {"reset", "corpo", "obstaculo"}:
+        if not isinstance(dados, dict) or dados.keys() - {"reset", "corpo", "obstaculo", "paredes"}:
             raise ValueError("Cena inválida")
+        paredes = None
+        if "paredes" in dados:
+            elementos = dados["paredes"]
+            if not isinstance(elementos, list) or len(elementos) > MAX_PAREDES:
+                raise ValueError(f"A arena aceita até {MAX_PAREDES} paredes")
+            paredes = []
+            for item in elementos:
+                if (not isinstance(item, dict) or item.keys() != {"x", "y", "largura", "altura"}
+                        or any(type(v) not in (float, int) or not 0 <= v <= LARGURA_ARENA_CM
+                               for v in item.values())):
+                    raise ValueError("Parede inválida")
+                parede = Parede(**item)
+                if (min(parede.largura, parede.altura) < 2
+                        or parede.x + parede.largura > LARGURA_ARENA_CM
+                        or parede.y + parede.altura > ALTURA_ARENA_CM):
+                    raise ValueError("Parede fora da arena ou pequena demais")
+                paredes.append(parede)
         alteracoes = []
         for grupo, limites in {
             "corpo": {"x": (10, 150), "y": (10, 100), "yaw": None,
@@ -66,6 +115,8 @@ class Cena:
                 alteracoes.append((grupo, nome, valor))
         if dados.get("reset") is True:
             self.__init__()
+        if paredes is not None:
+            self.paredes = paredes
         for grupo, nome, valor in alteracoes:
             setattr(getattr(self, grupo), nome, valor)
 
@@ -78,6 +129,8 @@ class Cena:
         parede_x = math.inf if abs(dx) < 1e-9 else ((LARGURA_ARENA_CM if dx > 0 else 0) - origem_x) / dx
         parede_y = math.inf if abs(dy) < 1e-9 else ((ALTURA_ARENA_CM if dy > 0 else 0) - origem_y) / dy
         distancia = min(parede_x, parede_y)
+        for parede in self.paredes:
+            distancia = min(distancia, parede.interceptar(origem_x, origem_y, dx, dy))
         ox = alvo.x - origem_x
         oy = alvo.y - origem_y
         paralelo = ox * dx + oy * dy
@@ -94,13 +147,17 @@ class Cena:
             rodas = []
             for atual, pwm in zip(self._velocidade_rodas, (esquerda, direita)):
                 limite = (125 if not pwm else 70) * segundos
-                rodas.append(atual + limitar(pwm * 28 / 255 - atual, -limite, limite))
+                alvo = pwm * VELOCIDADE_RODA_CM_S / 255
+                rodas.append(atual + limitar(alvo - atual, -limite, limite))
             v_esq, v_dir = self._velocidade_rodas = tuple(rodas)
             giro = (v_esq - v_dir) / 13 * segundos
             h = math.radians(c.yaw) + giro / 2
             distancia = (v_esq + v_dir) / 2 * segundos
-            c.x = limitar(c.x + math.sin(h) * distancia, 10, 150)
-            c.y = limitar(c.y - math.cos(h) * distancia, 10, 100)
+            x = limitar(c.x + math.sin(h) * distancia, 10, 150)
+            y = limitar(c.y - math.cos(h) * distancia, 10, 100)
+            if all(parede.distancia(x, y) >= min(RAIO_CORPO_CM, parede.distancia(c.x, c.y))
+                   for parede in self.paredes):
+                c.x, c.y = x, y
             c.yaw = (c.yaw + math.degrees(giro)) % 360
         else:
             self._velocidade_rodas = (0., 0.)

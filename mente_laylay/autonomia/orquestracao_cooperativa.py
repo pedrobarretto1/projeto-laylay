@@ -26,6 +26,7 @@ from mente_laylay.autonomia.governanca_cooperacao import GovernancaPlanoCooperat
 
 
 from mente_laylay.autonomia.executor_cooperacao import ExecutorPlanoCooperativoRuntime
+from mente_laylay.cognicao.modelo_corporal import PERFIL_EXPLORACAO_CHAO, PRAZO_TRECHO_EXPLORACAO_S
 from mente_laylay.cognicao.contratos_turno import ContratoOcorrenciaTurno
 from mente_laylay.cognicao.consulta_identificacao import (
     RespostaDocumentalPublicada, RespostaIdentificacaoPublica, fonte_documental_vigente,
@@ -104,8 +105,14 @@ class OrquestradorCooperativoRuntime:
                                 confirmar_rosto: Callable[[], Mapping[str, Any]],
                                 executar_motor: Callable[[], Mapping[str, Any]]) -> dict[str, Any]:
         """Rosto vigente → gesto, ambos obrigatórios e governados pelo mesmo plano."""
-        suspenso = concessao.get("perfil") == "rodas_suspensas"
-        orcamento = 20000 if suspenso else 5000
+        perfil = concessao.get("perfil")
+        orcamento = {"rodas_suspensas": 20000,
+                     PERFIL_EXPLORACAO_CHAO: 1000 * PRAZO_TRECHO_EXPLORACAO_S}.get(perfil, 5000)
+        janela=concessao.get("janela_passeio_s")
+        if (perfil==PERFIL_EXPLORACAO_CHAO and concessao.get("gesto")=="passeio_rota_continua"
+                and type(janela) is int and 8<=janela<=20):
+            # Prazo de execucao do plano, nao permissao de iniciar a tracao.
+            orcamento=1000*(janela+7)
         plano = self.quadro.criar_plano(
             objetivo="expressar um gesto corporal junto ao rosto causal vigente",
             evento_ids=(), confianca=1.0, risco="medio",

@@ -57,7 +57,7 @@ class Bancada:
         self.token = secrets.token_bytes(32)
         self.cliente: socket.socket | None = None
         self.medidas = {"conectado": False, "frente_mm": None, "frente_estado": "AGUARDANDO", "imu": "AGUARDANDO", "protecao": "AGUARDANDO",
-                        "manuseio_fase": "",
+                        "manuseio_fase": "", "fase_protecao": "",
                         "pwm_esq": 0, "pwm_dir": 0, "oled": "", "ultima_linha": ""}
         self.estado_build, self.log_build = "compilando", ""
         self.firmware: Firmware | None = None
@@ -90,7 +90,8 @@ class Bancada:
             if self.firmware:
                 self.firmware.fechar()
             self.firmware = novo
-            self.medidas.update(pwm_esq=0, pwm_dir=0, oled="", imu="AGUARDANDO", manuseio_fase="", ultima_linha="")
+            self.medidas.update(pwm_esq=0, pwm_dir=0, oled="", imu="AGUARDANDO",
+                                manuseio_fase="", fase_protecao="", ultima_linha="")
             self.estado_build, self.log_build = "aplicado", log[:20000]
 
     def recompilar(self) -> None:
@@ -117,6 +118,8 @@ class Bancada:
                                     frente_estado=estado_frente, imu=imu, protecao=protecao)
             elif modo == "I":
                 self.medidas["manuseio_fase"] = valor
+            elif modo == "G":
+                self.medidas["fase_protecao"] = valor
             elif modo == "O":
                 self.medidas["oled"] = valor
 

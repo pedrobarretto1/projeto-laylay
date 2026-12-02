@@ -578,7 +578,10 @@ void renderizar(uint32_t agora) {
   const int reacaoManuseio = dormindo ? 0 : expressaoManuseio();
   const auto frontal = !dormindo && !reacaoManuseio && !medoLocal && !alertaLocal ? expressaoFrontal() : ReacaoFrontal::Neutra;
   const bool irritacaoLocal = frontal == ReacaoFrontal::Impaciente;
-  if (faseExpressao == 1 || faseExpressao == 3) {
+  const bool cenaVisivel = expressaoAtiva && !dormindo && !reacaoManuseio && !medoLocal
+      && !alertaLocal && frontal == ReacaoFrontal::Neutra;
+  if (!cenaVisivel) detalhe = pulso = 0;
+  if (cenaVisivel && (faseExpressao == 1 || faseExpressao == 3)) {
     switch (estiloExpressao) {
       case 1: alegriaDetalhe = 1; ruborDetalhe = .8f; brilhoDetalhe = 1;
               larguraDetalhe = 2 * pulso; verticalDetalhe = -1.5f * fabsf(pulso); break;
@@ -597,6 +600,13 @@ void renderizar(uint32_t agora) {
       default: alturaDetalhe = 1.5f * pulso; verticalDetalhe = -pulso; break;
     }
   }
+  if (cenaVisivel && faseExpressao == 2 && estiloExpressao == 7) {
+    // Final do giro travesso: olha para o outro lado, com um olho semicerrado.
+    alturaDetalhe = -3;
+    assimetriaDetalhe = ladoExpressao * 7;
+    alegriaDetalhe = .55f;
+    brilhoDetalhe = .7f;
+  }
   olharVertical = aproximar(olharVertical, verticalDetalhe * detalhe + olharVerticalManuseio(), dt, pesoOlharManuseio()>.5f?.12f:.22f);
   enfaseOlhos = aproximar(enfaseOlhos, pulso * .8f, dt, .18f);
   if (int32_t(agora - proximoOlhar) >= 0) {
@@ -604,11 +614,20 @@ void renderizar(uint32_t agora) {
     proximoOlhar = agora + random(1800, 4200);
   }
   float alvoOlhar = dormindo ? 0 : emocao == 6 ? -2.5f : olharAlvo;
-  if (!expressaoAtiva && irritacaoLocal) {
+#if defined(LAYLAY_EXPLORACAO_VIRTUAL) && LAYLAY_EXPLORACAO_VIRTUAL
+  if (!cenaVisivel && !dormindo && !reacaoManuseio && !medoLocal && !alertaLocal) {
+    if (pwmEsquerdo>0 && pwmDireito>0 && pwmEsquerdo!=pwmDireito)
+      alvoOlhar = pwmEsquerdo>pwmDireito ? 4.0f : -4.0f;
     const float olharBusca = olharEsperaFrontal(agora);
     if (olharBusca != 0) alvoOlhar = olharBusca;
   }
-  if (expressaoAtiva && !dormindo) alvoOlhar = faseExpressao == 3 ? 0
+#else
+  if (irritacaoLocal) {
+    const float olharBusca = olharEsperaFrontal(agora);
+    if (olharBusca != 0) alvoOlhar = olharBusca;
+  }
+#endif
+  if (cenaVisivel) alvoOlhar = faseExpressao == 3 ? 0
       : ladoExpressao * (estiloExpressao == 6 ? 3.5f : 5.5f);
   if (!dormindo) alvoOlhar = misturar(alvoOlhar,olharManuseio(),pesoOlharManuseio());
   olhar = aproximar(olhar, alvoOlhar, dt, pesoOlharManuseio()>.5f?.12f:.24f);
@@ -639,6 +658,8 @@ void renderizar(uint32_t agora) {
     if(reacaoManuseio==7) {alturaAlvo=33;larguraDetalhe=-8;assimetriaDetalhe=-2;}
     if(reacaoManuseio==8) {alturaAlvo=37;larguraDetalhe=-10;tristezaDetalhe=.9f;assimetriaDetalhe=-5;}
     if(reacaoManuseio==9) {alturaAlvo=17;larguraDetalhe=3;inclinacaoDetalhe=9;assimetriaDetalhe=-5;}
+    if(reacaoManuseio==10) {alturaAlvo=31;larguraDetalhe=-8;inclinacaoDetalhe=-5;assimetriaDetalhe=5;}
+    if(reacaoManuseio==11) {alturaAlvo=20;larguraDetalhe=-5;inclinacaoDetalhe=-9;tristezaDetalhe=1;ruborDetalhe=.5f;}
     detalhe=1;brilhoDetalhe=.8f;
   }
   if (medoLocal) { alturaAlvo = 32; larguraDetalhe = -6; detalhe = 1; tristezaDetalhe = .7f; }
@@ -648,7 +669,8 @@ void renderizar(uint32_t agora) {
   if (irritacaoLocal) { alturaAlvo=19; larguraDetalhe=2; detalhe=1; }
   if (frontal == ReacaoFrontal::Aliviada) { alturaAlvo=24; alegriaDetalhe=.8f; detalhe=1; }
   if (alertaLocal && !reacaoManuseio) { alturaAlvo=29; larguraDetalhe=-2; assimetriaDetalhe=2; brilhoDetalhe=.5f; detalhe=1; }
-  alturaAlvo += detalhe * (faseExpressao == 0 ? -3 : faseExpressao == 3 ? 2 : faseExpressao == 2 ? -1.5f : 0);
+  if (cenaVisivel)
+    alturaAlvo += detalhe * (faseExpressao == 0 ? -3 : faseExpressao == 3 ? 2 : faseExpressao == 2 ? -1.5f : 0);
   alturaAlvo += alturaDetalhe * detalhe;
   alturaOlho = aproximar(alturaOlho, alturaAlvo, dt, 0.24f);
   larguraOlho = aproximar(larguraOlho, (emocao == 5 ? 28 : emocao == 6 ? 27 : 32) + larguraDetalhe * detalhe, dt, 0.24f);
@@ -656,9 +678,10 @@ void renderizar(uint32_t agora) {
   if (medoLocal) inclinacaoBase=-4;
   if (irritacaoLocal) inclinacaoBase=8;
   float palpebraAlvo = medoLocal ? -4 : irritacaoLocal ? 8 : misturar(inclinacaoBase,
-      inclinacaoDetalhe, detalhe * ((faseExpressao == 1 || faseExpressao == 3)
+      inclinacaoDetalhe, detalhe * (cenaVisivel && (faseExpressao == 1 || faseExpressao == 3)
       && estiloExpressao >= 2 && estiloExpressao <= 7));
-  if(reacaoManuseio==3 || reacaoManuseio==4 || reacaoManuseio==6 || reacaoManuseio==9) palpebraAlvo=inclinacaoDetalhe;
+  if(reacaoManuseio==3 || reacaoManuseio==4 || reacaoManuseio==6 || reacaoManuseio>=9)
+    palpebraAlvo=inclinacaoDetalhe;
   inclinacaoPalpebra = aproximar(inclinacaoPalpebra,palpebraAlvo,dt,0.24f);
   float alegriaAlvo = medoLocal || irritacaoLocal ? 0 : max(emocao == 1 ? 1.0f : 0.0f, alegriaDetalhe * detalhe);
   olhosAlegres = aproximar(olhosAlegres, alegriaAlvo, dt, 0.24f);
@@ -763,6 +786,12 @@ bool sessaoValida(const char *s) {
 #include "sensores_distancia.h"
 #include "protecao_corporal.h"
 #include "imu_corporal.h"
+#if LAYLAY_EXPLORACAO_VIRTUAL && LAYLAY_IMU
+bool orientacaoParaMeiaVolta(uint32_t agora, float &yaw) {
+  yaw = imu.yaw;
+  return imu.recente(agora) && imu.calibrada && fabsf(imu.gz)<=480;
+}
+#endif
 #include "giro_medido.h"
 #include "recuperacao_perifericos.h"
 #include "transporte_ble.h"

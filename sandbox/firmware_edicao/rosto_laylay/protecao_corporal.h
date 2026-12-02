@@ -3,10 +3,16 @@
 #ifndef LAYLAY_PROTECAO_CORPORAL
 #define LAYLAY_PROTECAO_CORPORAL 0
 #endif
+#ifndef LAYLAY_EXPLORACAO_VIRTUAL
+#define LAYLAY_EXPLORACAO_VIRTUAL 0
+#endif
 #if LAYLAY_PROTECAO_CORPORAL && !LAYLAY_SENSORES_DISTANCIA
 #error "Protecao exige os dois sensores"
 #endif
 #if LAYLAY_PROTECAO_CORPORAL
+#if LAYLAY_EXPLORACAO_VIRTUAL && LAYLAY_IMU
+bool orientacaoParaMeiaVolta(uint32_t agora, float &yaw);
+#endif
 constexpr uint16_t LIMITE_BORDA_MM = 130, LIMITE_OBSTACULO_MM = 100;
 constexpr uint16_t LIMITE_LIBERACAO_FRONTAL_MM = 120, GANHO_BUSCA_FRONTAL_MM = 15;
 uint32_t incidenteProtecao = 0, motorOrigemProtecao = 0, inicioProtecao = 0;
@@ -21,8 +27,12 @@ char sessaoVigiaProtecao[9] = "";
 uint32_t inicioAlertaProtecao = 0, ultimoSomAlertaProtecao = 0, ultimaFrenteProtecao = 0;
 int classeAlertaProtecao = 0, reacaoAlertaProtecao = 0;
 uint8_t tentativasBuscaProtecao = 0;
+uint16_t duracaoRecuoFrontalMs = 250;
 int ladoBuscaFrontal = -1;
 bool buscaFrontalRepetida = false;
+bool meiaVoltaFrontal = false;
+float yawAntesDaBusca = 0;
+bool yawAntesDaBuscaValido = false;
 int sentidoGiroFrontal = 0;
 uint16_t frenteAntesGiro = 0;
 uint8_t amostrasMelhoraFrontal = 0;
@@ -93,9 +103,19 @@ void sinalAlertaProtecao(uint32_t agora, int tipo) {
 ReacaoFrontal reacaoFrontal = ReacaoFrontal::Neutra;
 ReacaoFrontal expressaoFrontal() { return reacaoFrontal; }
 float olharEsperaFrontal(uint32_t agora) {
+#if LAYLAY_EXPLORACAO_VIRTUAL
+  if (!strcmp(causaProtecao,"OBSTACULO")) {
+    if (!strcmp(faseProtecao,"PAUSA")) return 4.0f * ladoBuscaFrontal;
+    if (!strcmp(faseProtecao,"BUSCANDO") || (meiaVoltaFrontal && !strcmp(faseProtecao,"GIRANDO")))
+      return 5.0f * sentidoGiroFrontal;
+  }
+#endif
   if (!vigiaProtecao || strcmp(faseProtecao,"ESPERA_BUSCA")
       || reacaoFrontal!=ReacaoFrontal::Impaciente) return 0;
   const uint32_t espera = agora - inicioFaseProtecao;
+#if LAYLAY_EXPLORACAO_VIRTUAL
+  if (espera >= 350 && espera < 1250) return ladoBuscaFrontal * 3.5f;
+#endif
   // Fica de olho no obstáculo, depois olha para onde faria a nova tentativa.
   return espera<2400 ? 0.0f : -ladoBuscaFrontal*5.0f;
 }
@@ -178,8 +198,12 @@ void iniciarProtecao(const char *causa, uint32_t seq, uint32_t agora) {
   if (!strcmp(causa,"OBSTACULO")) {
     buscaFrontalRepetida = !strcmp(faseProtecao,"ESPERA_BUSCA") && !strcmp(causaProtecao,"OBSTACULO");
     ladoBuscaFrontal = -ladoBuscaFrontal;
+    duracaoRecuoFrontalMs = !buscaFrontalRepetida &&
+        !strcmp(estadoDistancia(distancias[0], agora),"VALIDA") && distancias[0].mm > 65 ? 170 : 250;
   }
   ++incidenteProtecao; causaProtecao = causa; inicioProtecao = agora;
+  meiaVoltaFrontal = false;
+  yawAntesDaBuscaValido = false;
   tentativasBuscaProtecao = 0;
   buscaInterrompidaPorBorda = false;
   recuosMedrososProtecao = 0;
@@ -267,15 +291,24 @@ bool atualizarProtecaoCorporal(uint32_t agora) {
     return false;
   }
   if (!conectado || !sessao[0] || uint32_t(agora - ultimoPacote) >= ttl
-      || uint32_t(agora - inicioProtecao) >= 3000 || !motoresProntos || !telaInicializada || !telaPresente()) {
+      || !motoresProntos || !telaInicializada || !telaPresente()) {
     terminarProtecao("CANCELADA", millis()); return true;
+  }
+  if (meiaVoltaFrontal && !vigiaProtecao) {
+    terminarProtecao("ESPERA_BUSCA", agora); return true;
   }
   if (origemVigiaProtecao && !vigiaProtecao) {
     suspenderVigiaProtecao(agora); return true;
   }
   agora = millis();
-  if (uint32_t(agora - ultimoPacote) >= ttl || uint32_t(agora - inicioProtecao) >= 3000) {
+  if (uint32_t(agora - ultimoPacote) >= ttl) {
     terminarProtecao("CANCELADA", agora); return true;
+  }
+  if (uint32_t(agora - inicioProtecao) >= 3000) {
+    // Esgotar a manobra de um obstáculo corta os motores, mas a vigia
+    // ainda pode reavaliar o espaço depois do repouso e de leituras novas.
+    bool reavaliar = LAYLAY_EXPLORACAO_VIRTUAL && vigiaProtecao && !strcmp(causaProtecao,"OBSTACULO");
+    terminarProtecao(reavaliar ? "ESPERA_BUSCA" : "CANCELADA", agora); return true;
   }
   // Falha do barramento durante uma manobra também corta a ponte.
   const char *f = estadoDistancia(distancias[0], agora), *b = estadoDistancia(distancias[1], agora);
@@ -293,7 +326,7 @@ bool atualizarProtecaoCorporal(uint32_t agora) {
     terminarProtecao("BLOQUEADA",agora); atualizarAlertaProtecao(agora); return true;
   }
   if (!strcmp(faseProtecao,"RECUANDO")) {
-    if (idade >= 250) {
+    if (idade >= (LAYLAY_EXPLORACAO_VIRTUAL && parede ? duracaoRecuoFrontalMs : 250)) {
       if (!parede && strcmp(riscoProtecao(agora),"NENHUM")) faseNovaProtecao("ESPERA_MEDROSA",agora);
       else faseNovaProtecao("PAUSA", agora);
     }
@@ -310,12 +343,19 @@ bool atualizarProtecaoCorporal(uint32_t agora) {
     if (idade>=120) faseNovaProtecao("ESPERA_MEDROSA",agora);
     else aplicarReflexoProtecao(-110,-110,agora);
   } else if (!strcmp(faseProtecao,"PAUSA")) {
-    if (idade >= 100) {
+    if (LAYLAY_EXPLORACAO_VIRTUAL && parede && !strcmp(f,"VALIDA")
+        && contarSeguraProtecao(agora,true)) {
+      // Um obstáculo passageiro precisa só de recuo e conferência.
+      terminarProtecao("CONCLUIDA",agora);
+    } else if (idade >= (LAYLAY_EXPLORACAO_VIRTUAL && parede ? 140u : 100u)) {
       faseNovaProtecao(parede ? "BUSCANDO" : "GIRANDO", agora);
       tentativasBuscaProtecao = parede ? 1 : 0;
       if (parede) {
         sentidoGiroFrontal = ladoBuscaFrontal;
         frenteAntesGiro = !strcmp(f,"VALIDA") ? distancias[0].mm : 0;
+#if LAYLAY_EXPLORACAO_VIRTUAL && LAYLAY_IMU
+        yawAntesDaBuscaValido = orientacaoParaMeiaVolta(agora,yawAntesDaBusca);
+#endif
         sinalAlertaProtecao(agora,12);
       }
       amostrasSegurasProtecao=0; ultimaFrenteProtecao=distancias[0].medidaEm;
@@ -325,7 +365,8 @@ bool atualizarProtecaoCorporal(uint32_t agora) {
     const uint16_t passagem[] = {160,240,400,320};
     const uint16_t novaPassagem[] = {240,220,460,320};
     const auto *tempos = buscaFrontalRepetida ? novaPassagem : passagem;
-    if (idade >= tempos[tentativasBuscaProtecao-1]) {
+    const uint16_t tempo = tempos[tentativasBuscaProtecao-1];
+    if (idade >= (LAYLAY_EXPLORACAO_VIRTUAL ? max(tempo,uint16_t(300)) : tempo)) {
       faseNovaProtecao("CONFERINDO",agora); amostrasSegurasProtecao=0;
       amostrasMelhoraFrontal=0;
       ultimaFrenteProtecao=distancias[0].medidaEm; ultimaAmostraProtecao=referenciaProtecao().medidaEm;
@@ -341,33 +382,69 @@ bool atualizarProtecaoCorporal(uint32_t agora) {
           && distancias[0].mm>=frenteAntesGiro+GANHO_BUSCA_FRONTAL_MM) {
         if (amostrasMelhoraFrontal<2) ++amostrasMelhoraFrontal;
       } else amostrasMelhoraFrontal=0;
-      contarSeguraProtecao(agora,true);
+      if (!LAYLAY_EXPLORACAO_VIRTUAL || !strcmp(f,"VALIDA")) contarSeguraProtecao(agora,true);
+      else amostrasSegurasProtecao=0;
     }
     if (amostrasSegurasProtecao>=3) faseNovaProtecao("SEGUINDO",agora);
     else if (idade>=160) {
+#if LAYLAY_EXPLORACAO_VIRTUAL && LAYLAY_IMU
+      float yawAtual;
+      if (vigiaProtecao && yawAntesDaBuscaValido
+          && frenteEstreitaParaBusca(agora) && amostrasMelhoraFrontal<2
+          && orientacaoParaMeiaVolta(agora,yawAtual)) {
+        // Reaproveita o progresso do giro e fecha a meia-volta na IMU.
+        meiaVoltaFrontal = true;
+        faseNovaProtecao("GIRANDO",agora);
+        return true;
+      }
+#endif
       if (tentativasBuscaProtecao>=4) terminarProtecao("ESPERA_BUSCA",agora);
       else {
         // Só insiste no primeiro sentido se houver ganho nas novas leituras.
         if (tentativasBuscaProtecao!=1 || amostrasMelhoraFrontal<2)
           sentidoGiroFrontal = -ladoBuscaFrontal;
+#if LAYLAY_EXPLORACAO_VIRTUAL && LAYLAY_IMU
+        yawAntesDaBuscaValido = orientacaoParaMeiaVolta(agora,yawAntesDaBusca);
+#endif
         ++tentativasBuscaProtecao; faseNovaProtecao("BUSCANDO",agora);
         sinalAlertaProtecao(agora,12);
         amostrasSegurasProtecao=0;
       }
     }
   } else if (!strcmp(faseProtecao,"GIRANDO")) {
+#if LAYLAY_EXPLORACAO_VIRTUAL && LAYLAY_IMU
+    if (meiaVoltaFrontal) {
+      float yawAtual = yawAntesDaBusca;
+      const bool orientacaoValida = orientacaoParaMeiaVolta(agora,yawAtual);
+      const float progresso = (yawAtual - yawAntesDaBusca) * -sentidoGiroFrontal;
+      if (!orientacaoValida
+          || progresso < -12 || (idade>=750 && progresso<25)) {
+        terminarProtecao("ESPERA_BUSCA",agora);
+      } else if (progresso >= 177) {
+        faseNovaProtecao("VERIFICANDO",agora);
+        amostrasSegurasProtecao=0;
+        ultimaAmostraProtecao=referenciaProtecao().medidaEm;
+      } else {
+        aplicarReflexoProtecao(255*sentidoGiroFrontal,-255*sentidoGiroFrontal,agora);
+      }
+      return true;
+    }
+#endif
     // Estimativa por tempo; não afirma 180 graus nem posição conhecida.
     if (idade >= 900) {
       faseNovaProtecao("VERIFICANDO", agora); amostrasSegurasProtecao = 0;
       ultimaAmostraProtecao = referenciaProtecao().medidaEm;
     } else aplicarReflexoProtecao(140,-140,agora);
   } else if (!strcmp(faseProtecao,"VERIFICANDO")) {
-    if (contarSeguraProtecao(agora, false)) faseNovaProtecao("SEGUINDO", agora);
-    else if (idade >= 500) terminarProtecao("BLOQUEADA", agora);
+    if (meiaVoltaFrontal && strcmp(f,"VALIDA")) amostrasSegurasProtecao=0;
+    else if (contarSeguraProtecao(agora, meiaVoltaFrontal)) faseNovaProtecao("SEGUINDO", agora);
+    if (!strcmp(faseProtecao,"VERIFICANDO") && idade >= 500)
+      terminarProtecao(meiaVoltaFrontal ? "ESPERA_BUSCA" : "BLOQUEADA", agora);
   } else if (!strcmp(faseProtecao,"SEGUINDO")) {
     const char *risco = riscoProtecao(agora);
     if (parede && !strcmp(risco,"OBSTACULO")) terminarProtecao("ESPERA_BUSCA",agora);
-    else if (strcmp(risco,"NENHUM")) terminarProtecao("BLOQUEADA",agora);
+    else if (strcmp(risco,"NENHUM") || (meiaVoltaFrontal && strcmp(f,"VALIDA")))
+      terminarProtecao("BLOQUEADA",agora);
     else if (idade >= 400) terminarProtecao("CONCLUIDA",agora);
     else aplicarReflexoProtecao(120,120,agora);
   }

@@ -77,7 +77,7 @@ class OndaMusical(QWidget):
         self.setObjectName("musicWaveform")
         self.setMinimumHeight(58)
         self.setMaximumHeight(72)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._tocando = False
         self._reduzir_movimento = bool(reduzir_movimento)
         self._fase = 0.0
@@ -115,7 +115,7 @@ class OndaMusical(QWidget):
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         centro = self.height() / 2
         quantidade = max(30, min(70, self.width() // 7))
         passo = self.width() / max(1, quantidade)
@@ -160,14 +160,14 @@ class MiniEqualizadorFila(QWidget):
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         painter.setPen(
             QPen(
                 QColor("#FF5C73"),
                 2,
-                Qt.SolidLine,
-                Qt.RoundCap,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
             )
         )
 
@@ -208,7 +208,7 @@ class RotuloElididoPlaylist(QLabel):
         super().__init__()
         self._texto_completo = ""
         self.setMinimumWidth(0)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.definir_texto(texto)
 
     @property
@@ -229,7 +229,7 @@ class RotuloElididoPlaylist(QLabel):
         QLabel.setText(
             self,
             self.fontMetrics().elidedText(
-                self._texto_completo, Qt.ElideRight, largura,
+                self._texto_completo, Qt.TextElideMode.ElideRight, largura,
             ),
         )
 
@@ -251,8 +251,8 @@ class CartaoPlaylist(QFrame):
         self.setFixedHeight(44)
         self.setMinimumWidth(0)
         self.setSizePolicy(
-            QSizePolicy.Expanding,
-            QSizePolicy.Fixed,
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
         )
         layout = QHBoxLayout(self)
         layout.setContentsMargins(2, 2, 5, 2)
@@ -260,9 +260,9 @@ class CartaoPlaylist(QFrame):
 
         self.corpo = QPushButton()
         self.corpo.setObjectName("musicPresetBody")
-        self.corpo.setCursor(Qt.PointingHandCursor)
+        self.corpo.setCursor(Qt.CursorShape.PointingHandCursor)
         self.corpo.setMinimumSize(0, 0)
-        self.corpo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.corpo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         corpo_layout = QHBoxLayout(self.corpo)
         corpo_layout.setContentsMargins(5, 3, 3, 3)
         corpo_layout.setSpacing(7)
@@ -273,7 +273,7 @@ class CartaoPlaylist(QFrame):
         self.icone_caixa.setProperty("presetTone", tom)
         self.icone_caixa.setFixedSize(30, 30)
         self.icone_caixa.setAttribute(
-            Qt.WA_TransparentForMouseEvents,
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents,
             True,
         )
 
@@ -282,9 +282,9 @@ class CartaoPlaylist(QFrame):
 
         self.icone = QLabel("♫")
         self.icone.setObjectName("musicPresetIcon")
-        self.icone.setAlignment(Qt.AlignCenter)
+        self.icone.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.icone.setAttribute(
-            Qt.WA_TransparentForMouseEvents,
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents,
             True,
         )
 
@@ -301,16 +301,16 @@ class CartaoPlaylist(QFrame):
         self.titulo = RotuloElididoPlaylist("Playlist")
         self.titulo.setObjectName("musicPresetTitle")
         self.titulo.setAttribute(
-            Qt.WA_TransparentForMouseEvents,
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents,
             True,
         )
 
         self.quantidade = QLabel("0 faixas")
         self.quantidade.setObjectName("musicPresetCount")
         self.quantidade.setMinimumWidth(0)
-        self.quantidade.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.quantidade.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.quantidade.setAttribute(
-            Qt.WA_TransparentForMouseEvents,
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents,
             True,
         )
 
@@ -324,7 +324,7 @@ class CartaoPlaylist(QFrame):
         self.play.setObjectName("musicPresetPlay")
         self.play.setIcon(icone_terminal("play"))
         self.play.setToolTip("Tocar playlist sem abrir")
-        self.play.setCursor(Qt.PointingHandCursor)
+        self.play.setCursor(Qt.CursorShape.PointingHandCursor)
         self.play.setFixedSize(30, 30)
         self.play.setIconSize(QSize(13, 13))
         layout.addWidget(self.play)
@@ -365,7 +365,7 @@ class CartaoMusica(QFrame):
         super().__init__()
         self.setObjectName("musicModule")
         self.setMinimumWidth(0)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.conteudo = QVBoxLayout(self)
         self.conteudo.setContentsMargins(
             13, 12, 13, 12
@@ -396,10 +396,10 @@ class VisualizadorLetra(QTextBrowser):
         self.setReadOnly(True)
         self.setOpenExternalLinks(False)
         self.setOpenLinks(False)
-        self.setFrameShape(QFrame.NoFrame)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.document().setDocumentMargin(0)
         self.verticalScrollBar().valueChanged.connect(
         self._travar_scroll_compacto
@@ -414,7 +414,7 @@ class VisualizadorLetra(QTextBrowser):
         # No modo karaokê compacto, o QTextBrowser não recebe eventos
         # do mouse. A rodinha passa direto para a página principal.
         self.setAttribute(
-            Qt.WA_TransparentForMouseEvents,
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents,
             not permitir,
         )
 
@@ -456,7 +456,7 @@ def _estado_futuro(texto: str) -> QLabel:
     rotulo.setObjectName("musicFutureState")
     rotulo.setWordWrap(True)
     rotulo.setMinimumWidth(0)
-    rotulo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+    rotulo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
     return rotulo
 
 
@@ -538,12 +538,12 @@ class PaginaMusicaM1(QWidget):
         self.rolagem = QScrollArea()
         self.rolagem.setObjectName("musicScroll")
         self.rolagem.setWidgetResizable(True)
-        self.rolagem.setFrameShape(QFrame.NoFrame)
-        self.rolagem.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.rolagem.setFrameShape(QFrame.Shape.NoFrame)
+        self.rolagem.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.corpo = QWidget()
         self.corpo.setObjectName("musicPageBody")
         self.grade = QGridLayout(self.corpo)
-        self.grade.setSizeConstraint(QLayout.SetNoConstraint)
+        self.grade.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         self.grade.setContentsMargins(28, 24, 28, 32)
         self.grade.setHorizontalSpacing(14)
         self.grade.setVerticalSpacing(14)
@@ -617,12 +617,12 @@ class PaginaMusicaM1(QWidget):
     def _construir_player(self) -> None:
         self.player = QFrame()
         self.player.setObjectName("musicHero")
-        self.player.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.player.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout = QHBoxLayout(self.player)
         layout.setContentsMargins(22, 20, 22, 20)
         layout.setSpacing(24)
         self.capa = CapaMusicaGenerica(230)
-        layout.addWidget(self.capa, 0, Qt.AlignTop)
+        layout.addWidget(self.capa, 0, Qt.AlignmentFlag.AlignTop)
 
         informacoes = QVBoxLayout()
         informacoes.setSpacing(7)
@@ -631,7 +631,7 @@ class PaginaMusicaM1(QWidget):
         self.selo.setObjectName("musicNowBadge")
         self.volume = QLabel("VOLUME\n—")
         self.volume.setObjectName("musicVolumeReadout")
-        self.volume.setAlignment(Qt.AlignRight | Qt.AlignTop)
+        self.volume.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
         linha_status.addWidget(self.selo)
         linha_status.addStretch()
         linha_status.addWidget(self.volume)
@@ -640,11 +640,11 @@ class PaginaMusicaM1(QWidget):
         self.titulo.setObjectName("musicHeroTitle")
         self.titulo.setWordWrap(True)
         self.titulo.setMinimumWidth(0)
-        self.titulo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.titulo.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.canal = QLabel("Aguardando o player observado pela extensão")
         self.canal.setObjectName("musicHeroSubtitle")
         self.canal.setMinimumWidth(0)
-        self.canal.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.canal.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         informacoes.addWidget(self.titulo)
         informacoes.addWidget(self.canal)
         self.onda = OndaMusical(reduzir_movimento=self._reduzir_movimento)
@@ -698,13 +698,13 @@ class PaginaMusicaM1(QWidget):
         informacoes.addLayout(controles)
         self.estado = QLabel("Indisponível")
         self.estado.setObjectName("musicObservedState")
-        self.estado.setAlignment(Qt.AlignCenter)
+        self.estado.setAlignment(Qt.AlignmentFlag.AlignCenter)
         informacoes.addWidget(self.estado)
         layout.addLayout(informacoes, 1)
 
         volume_lateral = QVBoxLayout()
         volume_lateral.setSpacing(7)
-        self.volume_slider = QSlider(Qt.Vertical)
+        self.volume_slider = QSlider(Qt.Orientation.Vertical)
         self.volume_slider.setObjectName("musicVolumeSlider")
         self.volume_slider.setRange(0, 100)
         self.volume_slider.setValue(0)
@@ -716,10 +716,10 @@ class PaginaMusicaM1(QWidget):
         self.volume_slider.sliderPressed.connect(self._iniciar_volume)
         self.volume_slider.valueChanged.connect(self._volume_alterado)
         self.volume_slider.sliderReleased.connect(self._solicitar_volume)
-        volume_lateral.addWidget(self.volume_slider, 1, Qt.AlignHCenter)
+        volume_lateral.addWidget(self.volume_slider, 1, Qt.AlignmentFlag.AlignHCenter)
         self.volume_muted = QLabel("")
         self.volume_muted.setObjectName("musicModuleHint")
-        self.volume_muted.setAlignment(Qt.AlignCenter)
+        self.volume_muted.setAlignment(Qt.AlignmentFlag.AlignCenter)
         volume_lateral.addWidget(self.volume_muted)
         layout.addLayout(volume_lateral)
 
@@ -728,7 +728,7 @@ class PaginaMusicaM1(QWidget):
         self.fila.setObjectName("musicQueue")
         self.fila.setMinimumWidth(315)
         self.fila.setMaximumWidth(390)
-        self.fila.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.fila.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
 
         self.fila_estado = _estado_futuro(
             "Aguardando a fila observada do YouTube."
@@ -739,9 +739,9 @@ class PaginaMusicaM1(QWidget):
         self.fila_scroll = QScrollArea()
         self.fila_scroll.setObjectName("musicQueueScroll")
         self.fila_scroll.setWidgetResizable(True)
-        self.fila_scroll.setFrameShape(QFrame.NoFrame)
-        self.fila_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.fila_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.fila_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.fila_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.fila_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
 
         # 5 músicas de 58px + espaços entre elas
         self.fila_scroll.setFixedHeight(322)
@@ -751,7 +751,7 @@ class PaginaMusicaM1(QWidget):
         self.fila_lista_layout = QVBoxLayout(self.fila_lista)
         self.fila_lista_layout.setContentsMargins(0, 2, 0, 2)
         self.fila_lista_layout.setSpacing(2)
-        self.fila_lista_layout.setAlignment(Qt.AlignTop)
+        self.fila_lista_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
 
         self.fila_scroll.setWidget(self.fila_lista)
         self.fila.conteudo.addWidget(self.fila_scroll)
@@ -766,8 +766,8 @@ class PaginaMusicaM1(QWidget):
             linha = QPushButton()
             linha.setObjectName("musicQueueItem")
             linha.setFixedHeight(54)
-            linha.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            linha.setCursor(Qt.PointingHandCursor)
+            linha.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            linha.setCursor(Qt.CursorShape.PointingHandCursor)
             linha.setEnabled(False)
             linha.clicked.connect(
                 lambda _v=False, pos=indice - 1: self._acionar_fila(pos),
@@ -786,7 +786,7 @@ class PaginaMusicaM1(QWidget):
 
             numero = QLabel(str(indice))
             numero.setObjectName("musicQueueNumber")
-            numero.setAlignment(Qt.AlignCenter)
+            numero.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
             equalizador = MiniEqualizadorFila(
                 reduzir_movimento=self._reduzir_movimento
@@ -813,7 +813,7 @@ class PaginaMusicaM1(QWidget):
 
             duracao = QLabel("—")
             duracao.setObjectName("musicQueueDuration")
-            duracao.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            duracao.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             duracao.setFixedWidth(34)
 
             lay.addWidget(marcador)
@@ -840,8 +840,8 @@ class PaginaMusicaM1(QWidget):
         self.acoes.setObjectName("musicSessionActions")
         self.acoes.setMinimumHeight(46)
         self.acoes.setSizePolicy(
-            QSizePolicy.Expanding,
-            QSizePolicy.Preferred,
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Preferred,
         )
 
         self.acoes_layout = QGridLayout(
@@ -961,8 +961,8 @@ class PaginaMusicaM1(QWidget):
             botao.setFixedHeight(36)
 
             botao.setSizePolicy(
-                QSizePolicy.Ignored,
-                QSizePolicy.Fixed,
+                QSizePolicy.Policy.Ignored,
+                QSizePolicy.Policy.Fixed,
             )
 
             # Ícones SVG que já existem no projeto
@@ -1210,7 +1210,7 @@ class PaginaMusicaM1(QWidget):
             "musicAudioDeviceIcon"
         )
         self.audio_icone.setAlignment(
-            Qt.AlignCenter
+            Qt.AlignmentFlag.AlignCenter
         )
 
         icone_layout.addWidget(
@@ -1232,7 +1232,7 @@ class PaginaMusicaM1(QWidget):
         )
         self.audio_saida.setWordWrap(False)
         self.audio_saida.setTextInteractionFlags(
-            Qt.TextSelectableByMouse
+            Qt.TextInteractionFlag.TextSelectableByMouse
         )
 
         self.audio_origem = QLabel(
@@ -1256,7 +1256,7 @@ class PaginaMusicaM1(QWidget):
             "musicAudioSelected"
         )
         self.audio_selecionado.setAlignment(
-            Qt.AlignCenter
+            Qt.AlignmentFlag.AlignCenter
         )
         self.audio_selecionado.setFixedSize(
             24, 24
@@ -1508,7 +1508,7 @@ class PaginaMusicaM1(QWidget):
             "musicListeningIcon"
         )
         volume_icone.setFixedWidth(22)
-        volume_icone.setAlignment(Qt.AlignCenter)
+        volume_icone.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         volume_nome = QLabel("Volume mestre")
         volume_nome.setObjectName(
@@ -1547,7 +1547,7 @@ class PaginaMusicaM1(QWidget):
             "musicListeningIcon"
         )
         eq_icone.setFixedWidth(22)
-        eq_icone.setAlignment(Qt.AlignCenter)
+        eq_icone.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         eq_nome = QLabel("Equalizador")
         eq_nome.setObjectName(
@@ -1585,7 +1585,7 @@ class PaginaMusicaM1(QWidget):
         )
         ambiente_icone.setFixedWidth(22)
         ambiente_icone.setAlignment(
-            Qt.AlignCenter
+            Qt.AlignmentFlag.AlignCenter
         )
 
         ambiente_nome = QLabel("Som ambiente")
@@ -1713,7 +1713,7 @@ class PaginaMusicaM1(QWidget):
         )
         self.luzes_icone.setFixedWidth(18)
         self.luzes_icone.setAlignment(
-            Qt.AlignCenter
+            Qt.AlignmentFlag.AlignCenter
         )
 
         luz_textos = QVBoxLayout()
@@ -1793,8 +1793,8 @@ class PaginaMusicaM1(QWidget):
                 botao.setMinimumWidth(0)
                 botao.setMaximumWidth(16777215)
                 botao.setSizePolicy(
-                    QSizePolicy.Expanding,
-                    QSizePolicy.Fixed,
+                    QSizePolicy.Policy.Expanding,
+                    QSizePolicy.Policy.Fixed,
                 )
 
                 self.acoes_layout.addWidget(
@@ -1809,15 +1809,15 @@ class PaginaMusicaM1(QWidget):
                 botao.setMinimumWidth(largura)
                 botao.setMaximumWidth(largura)
                 botao.setSizePolicy(
-                    QSizePolicy.Fixed,
-                    QSizePolicy.Fixed,
+                    QSizePolicy.Policy.Fixed,
+                    QSizePolicy.Policy.Fixed,
                 )
 
                 self.acoes_layout.addWidget(
                     botao,
                     0,
                     indice + 1,
-                    Qt.AlignCenter,
+                    Qt.AlignmentFlag.AlignCenter,
                 )
 
         if compacto:
@@ -1852,21 +1852,21 @@ class PaginaMusicaM1(QWidget):
                 self.playlists,
                 3,
                 0,
-                Qt.AlignTop,
+                Qt.AlignmentFlag.AlignTop,
             )
 
             self.grade.addWidget(
                 self.contexto,
                 3,
                 1,
-                Qt.AlignTop,
+                Qt.AlignmentFlag.AlignTop,
             )
 
             self.grade.addWidget(
                 self.audio,
                 3,
                 2,
-                Qt.AlignTop,
+                Qt.AlignmentFlag.AlignTop,
             )
             self.grade.addWidget(
                 self.letra,
@@ -1874,7 +1874,7 @@ class PaginaMusicaM1(QWidget):
                 0,
                 1,
                 3,
-                Qt.AlignTop,
+                Qt.AlignmentFlag.AlignTop,
             )
             self.grade.setColumnStretch(0, 1)
             self.grade.setColumnStretch(1, 1)
@@ -1998,7 +1998,7 @@ class PaginaMusicaM1(QWidget):
 
     def _focar_volume(self) -> None:
         if self._volume_disponivel:
-            self.volume_slider.setFocus(Qt.MouseFocusReason)
+            self.volume_slider.setFocus(Qt.FocusReason.MouseFocusReason)
 
     def _aplicar_fila(self, musica: dict) -> None:
         self._ultimo_retrato_musica = dict(musica or {})
@@ -2311,7 +2311,7 @@ class PaginaMusicaM1(QWidget):
             self.letra_texto.definir_scroll_interno(True)
             self.letra_texto.setMinimumHeight(250)
             self.letra_texto.setMaximumHeight(360)
-            self.letra_texto.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+            self.letra_texto.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
             return
         if self._animacao_rolagem_letra is not None:
             self._animacao_rolagem_letra.stop()
@@ -2321,7 +2321,7 @@ class PaginaMusicaM1(QWidget):
         self.letra_texto.verticalScrollBar().setValue(0)
         self.letra_texto.setMinimumHeight(132)
         self.letra_texto.setMaximumHeight(132)
-        self.letra_texto.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.letra_texto.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
     def _aplicar_letra(self, musica: dict) -> None:
         letra = musica.get("lyrics")
@@ -2563,7 +2563,7 @@ class PaginaMusicaM1(QWidget):
             0.86 if self._letra_expandida else 0.78,
         )
         animacao.setEndValue(1.0)
-        animacao.setEasingCurve(QEasingCurve.OutCubic)
+        animacao.setEasingCurve(QEasingCurve.Type.OutCubic)
 
         self._animacao_letra = animacao
 
@@ -2613,7 +2613,7 @@ class PaginaMusicaM1(QWidget):
         animacao.setDuration(420)
         animacao.setStartValue(inicio)
         animacao.setEndValue(destino)
-        animacao.setEasingCurve(QEasingCurve.InOutCubic)
+        animacao.setEasingCurve(QEasingCurve.Type.InOutCubic)
         self._animacao_rolagem_letra = animacao
         animacao.start()
 

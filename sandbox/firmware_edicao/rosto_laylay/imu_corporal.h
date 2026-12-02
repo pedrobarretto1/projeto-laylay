@@ -282,7 +282,9 @@ int expressaoManuseio() {
   if (!strcmp(f,"LATERAL")) return 6;
   if (!strcmp(f,"EM_PE")) return 7;
   if (!strcmp(f,"INVERTIDA")) return 8;
-  if (!strncmp(f,"PROTESTO_",9)) return 9;
+  if (!strcmp(f,"PROTESTO_LATERAL")) return 9;
+  if (!strcmp(f,"PROTESTO_VERTICAL")) return 10;
+  if (!strcmp(f,"PROTESTO_INVERTIDA")) return 11;
   return !strcmp(f,"DESORIENTADA")?2:!strcmp(f,"RESMUNGO") || !strcmp(f,"DESCONFIADA")?3:
       !strcmp(f,"RECOMPONDO")?4:!strcmp(f,"SUSTO")?1:0;
 }
@@ -306,7 +308,8 @@ void atualizarReacaoManuseio(uint32_t agora) {
       && expressaoManuseio() && uint32_t(agora-ultimoSomManuseio)>3500
       && !somExpressivoAtivo) {
     const int expressao=expressaoManuseio();
-    tipoSomExpressivo=expressao==3 || expressao==9 ? 11 : expressao==4 || expressao==5 ? 6 : 9;
+    tipoSomExpressivo=expressao==3 || expressao==9 ? 11 :
+        expressao==4 || expressao==5 ? 6 : expressao==10 ? 12 : 9;
     indiceNotaSom=0;
     ultimoInicioSom=inicioNotaSom=ultimoSomManuseio=agora;
     somExpressivoAtivo=somJaTocou=true;aplicarNotaSom();

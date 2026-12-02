@@ -118,9 +118,9 @@ class FontesStreaming(QObject):
         self._sockets: list = []
         self._confirmadas: set[str] = set()
         self._encerrado = False
-        self._servidor = QWebSocketServer("Laylay Streaming Local", QWebSocketServer.NonSecureMode, self)
+        self._servidor = QWebSocketServer("Laylay Streaming Local", QWebSocketServer.SslMode.NonSecureMode, self)
         self._servidor.newConnection.connect(self._conectar)
-        self.disponivel = self._servidor.listen(QHostAddress(QHostAddress.LocalHost), porta)
+        self.disponivel = self._servidor.listen(QHostAddress(QHostAddress.SpecialAddress.LocalHost), porta)
         self._timer = QTimer(self)
         self._timer.setInterval(200)
         self._timer.timeout.connect(self._expirar)

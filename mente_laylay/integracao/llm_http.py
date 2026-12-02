@@ -363,6 +363,7 @@ def post_chat_llm(
     prioridade_interativa: bool | None = None,
     espera_lock_interativa_s: float = 1.5,
     registrar_orcamento_prompt: Callable[..., Any] | None = None,
+    somente_texto: bool = False,
 ) -> tuple[Any, float]:
     """Serializa chamadas locais e recupera 400 com payload compacto."""
     url = f"{base_url}/chat/completions"
@@ -448,7 +449,8 @@ def post_chat_llm(
             if _tem_schema_saida(payload_envio):
                 print_fn("⚠️ [IA] 400 em saída estruturada; contrato preservado, sem retry permissivo.")
                 return resp, float(bad_request_until or 0.0)
-            print_fn(f"⚠️ [IA] 400 do modelo local. Corpo: {str(resp.text or '')[:500]}")
+            detalhe = "" if somente_texto else f" Corpo: {str(resp.text or '')[:500]}"
+            print_fn(f"⚠️ [IA] 400 do modelo local.{detalhe}")
             retry_data = compactar_payload_llm_local(payload_envio)
             if callable(registrar_orcamento_prompt):
                 bruto_retry = _caracteres_payload(payload_envio)
@@ -470,7 +472,8 @@ def post_chat_llm(
             if resp_retry.status_code != 400:
                 print_fn("✓ [IA] Requisição local recuperada com payload compacto.")
                 return resp_retry, float(bad_request_until or 0.0)
-            print_fn(f"⚠️ [IA] 400 persistiu no retry compacto. Corpo: {str(resp_retry.text or '')[:500]}")
+            detalhe = "" if somente_texto else f" Corpo: {str(resp_retry.text or '')[:500]}"
+            print_fn(f"⚠️ [IA] 400 persistiu no retry compacto.{detalhe}")
             novo_bad_request_until = time.time() + 20.0
             return RespostaLLMFallback(
                 conteudo_fallback_llm_local(data),
@@ -682,7 +685,7 @@ class LLMHttpRuntime:
                     fallback="modelo_mantido_carregado",
                 )
 
-    def post(self, headers: dict, data: dict, timeout: int | None = None):
+    def post(self, headers: dict, data: dict, timeout: int | None = None, *, somente_texto: bool = False):
         dados_envio = dict(data or {})
         permitir_conversa_jogo = bool(dados_envio.pop("_laylay_conversa_modo_jogo", False))
         percepcao_visual = bool(dados_envio.pop("_laylay_percepcao_visual", False))
@@ -731,6 +734,7 @@ class LLMHttpRuntime:
                 prioridade_interativa=prioridade_interativa,
                 espera_lock_interativa_s=self.espera_lock_interativa_s,
                 registrar_orcamento_prompt=self.registrar_orcamento_prompt,
+                somente_texto=somente_texto,
             )
             with self._state_lock:
                 self._bad_request_until = novo_limite
@@ -758,6 +762,7 @@ def executar_chat_llm(
     timeout: int | None = None,
     log: Callable[[str], Any] = print,
     registrar_falha: Callable[..., Any] | None = None,
+    somente_texto: bool = False,
 ) -> str:
     """Executa uma chamada preparada e converte rede/payload em fala."""
     headers = {
@@ -767,11 +772,16 @@ def executar_chat_llm(
         "X-Title": app_title,
     }
     try:
-        response = post_chat(headers, data, timeout=timeout) if timeout is not None else post_chat(headers, data)
-        if isinstance(response, RespostaLLMFallback) and response.motivo:
+        opcoes = {}
+        if timeout is not None:
+            opcoes["timeout"] = timeout
+        if somente_texto:
+            opcoes["somente_texto"] = True
+        response = post_chat(headers, data, **opcoes)
+        if isinstance(response, RespostaLLMFallback):
             # Transportes externos podem devolver o mesmo contrato sem passar
             # pelo runtime local. O relator suprime duplicatas por janela.
-            if callable(registrar_falha):
+            if response.motivo and callable(registrar_falha):
                 registrar_falha(
                     "llm_http",
                     response.motivo,
@@ -779,6 +789,12 @@ def executar_chat_llm(
                     impacto=response.impacto,
                     fallback=response.fallback,
                 )
+            if somente_texto:
+                if response.motivo in {
+                    "modelo_local_ocupado", "circuito_temporario_ativo", "servidor_llm_temporariamente_indisponivel",
+                }:
+                    return FALHA_LLM_OCUPADA
+                return FALHA_LLM_INDISPONIVEL
         if response.status_code == 401:
             log("Erro 401 (Unauthorized) no OpenRouter.")
             if callable(registrar_falha):
@@ -787,7 +803,7 @@ def executar_chat_llm(
                     classe="defeito", impacto="turno",
                     fallback="aviso_credencial",
                 )
-            return "Cheque sua chave do OpenRouter."
+            return FALHA_LLM_INDISPONIVEL if somente_texto else "Cheque sua chave do OpenRouter."
         if response.status_code == 400:
             capacidade = _recusa_por_capacidade(response)
             if callable(registrar_falha):
@@ -814,7 +830,7 @@ def executar_chat_llm(
         payload = response.json()
         return interpretar_payload(payload)
     except requests.exceptions.ReadTimeout as erro:
-        log(f"Timeout na LLM local/API: {erro}")
+        log("Timeout na LLM local/API." if somente_texto else f"Timeout na LLM local/API: {erro}")
         if callable(registrar_falha):
             registrar_falha(
                 "llm_http", "timeout_resposta", erro=erro,
@@ -823,7 +839,7 @@ def executar_chat_llm(
             )
         return FALHA_LLM_TIMEOUT
     except requests.exceptions.RequestException as erro:
-        log(f"Erro na API: {erro}")
+        log("Erro na API da LLM." if somente_texto else f"Erro na API: {erro}")
         if callable(registrar_falha):
             registrar_falha(
                 "llm_http", "transporte_indisponivel", erro=erro,

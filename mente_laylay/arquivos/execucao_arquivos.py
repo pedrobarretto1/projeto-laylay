@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, TYPE_CHECKING
 
 from mente_laylay.personalidade.falas_variadas import escolher as _escolher_fala_variada
 from mente_laylay.memoria_mental.resultado_acao import ResultadoAcao, inferir_confirmacao
@@ -17,6 +17,9 @@ from mente_laylay.personalidade.confirmacao_llm import personalizar_confirmacao_
 from mente_laylay.integracao.registro_arquivos import PortaArquivosLeitura
 from mente_laylay.integracao.registro_mutacoes_arquivos import PortaArquivosMutacao
 from mente_laylay.autonomia.executor_comum import relatar_falha_ctx
+if TYPE_CHECKING:
+    from mente_laylay.arquivos.lixeira_laylay import ResultadoLixeira
+    from mente_laylay.arquivos.transacao_arquivos import ResultadoTransacaoArquivo
 
 
 def _get(ctx: Dict[str, Any], nome: str, default=None):
@@ -95,10 +98,14 @@ def executar_intencao_arquivos(
     falar_original = _get(ctx, "falar_com_lipsync")
     criar_pasta = getattr(arquivos_mutacao, "criar_pasta", None)
     criar_ou_editar_arquivo = getattr(arquivos_mutacao, "criar_arquivo", None)
-    escrever_arquivo_texto_seguro = getattr(arquivos_mutacao, "escrever_texto_seguro", None)
-    resolver_referencia_cooperativa = _get(ctx, "_resolver_referencia_cooperativa")
+    escrever_arquivo_texto_seguro: Callable[..., dict[str, Any]] | None = getattr(
+        arquivos_mutacao, "escrever_texto_seguro", None,
+    )
+    resolver_referencia_cooperativa: Callable[..., dict[str, Any]] | None = _get(
+        ctx, "_resolver_referencia_cooperativa",
+    )
     mover_arquivo = getattr(arquivos_mutacao, "mover_item", None)
-    resolver_caminho = getattr(arquivos_mutacao, "resolver_caminho", None)
+    resolver_caminho: Callable[[str], str] | None = getattr(arquivos_mutacao, "resolver_caminho", None)
     ultima_pasta_contextual = _get(ctx, "ultima_pasta_contextual")
     registrar_estrutura_arquivo_recente = _get(ctx, "_registrar_estrutura_arquivo_recente")
     _enviar_pc_b = _get(ctx, "_enviar_pc_b")
@@ -206,7 +213,7 @@ def executar_intencao_arquivos(
             falar_original(confirmacao.fala, confirmacao.emocao, confirmacao.nivel)
 
     if intent == "FILE_READ":
-        ler_texto = getattr(arquivos_leitura, "ler_texto", None)
+        ler_texto: Callable[..., dict[str, Any]] | None = getattr(arquivos_leitura, "ler_texto", None)
         caminho = str(params.get("caminho") or "").strip()
         nome = str(
             params.get("alvo") or os.path.basename(caminho) or "arquivo"
@@ -264,7 +271,7 @@ def executar_intencao_arquivos(
         return True
 
     if intent == "FILE_SEARCH":
-        pesquisar = getattr(arquivos_leitura, "pesquisar", None)
+        pesquisar: Callable[..., dict[str, Any]] | None = getattr(arquivos_leitura, "pesquisar", None)
         referencia_caminho = str(params.get("referencia_caminho") or "").strip()
         if referencia_caminho:
             confirmado = os.path.isfile(referencia_caminho)
@@ -483,7 +490,9 @@ def executar_intencao_arquivos(
         return True
 
     if intent == "FILE_TRANSACTION":
-        transacionar = getattr(arquivos_mutacao, "transacionar", None)
+        transacionar: Callable[[dict[str, Any]], ResultadoTransacaoArquivo] | None = getattr(
+            arquivos_mutacao, "transacionar", None,
+        )
         if not callable(transacionar):
             marcar_resultado("indisponivel", False)
             falar("As alterações de arquivos não estão disponíveis agora.", "calma", 1)
@@ -590,7 +599,7 @@ def executar_intencao_arquivos(
         return True
 
     if intent == "CONFIRM_DELETE_ITEM":
-        confirmar = getattr(arquivos_mutacao, "confirmar_exclusao", None)
+        confirmar: Callable[[], ResultadoLixeira] | None = getattr(arquivos_mutacao, "confirmar_exclusao", None)
         if not callable(confirmar):
             marcar_resultado("indisponivel", False)
             falar("A lixeira da Laylay não está disponível agora.", "calma", 1)
@@ -616,7 +625,7 @@ def executar_intencao_arquivos(
         return True
 
     if intent == "RESTORE_DELETED_ITEM":
-        restaurar = getattr(arquivos_mutacao, "restaurar_ultimo", None)
+        restaurar: Callable[[str], ResultadoLixeira] | None = getattr(arquivos_mutacao, "restaurar_ultimo", None)
         if not callable(restaurar):
             marcar_resultado("indisponivel", False)
             falar("A restauração de arquivos não está disponível agora.", "calma", 1)
@@ -1079,7 +1088,7 @@ def executar_intencao_arquivos(
                     tipo_alvo = "arquivo"
             except Exception:
                 tipo_alvo = tipo_alvo or ""
-        buscar_itens = getattr(arquivos_mutacao, "buscar_itens", None)
+        buscar_itens: Callable[[str], list[str]] | None = getattr(arquivos_mutacao, "buscar_itens", None)
         candidatos = list(buscar_itens(alvo) or ()) if callable(buscar_itens) else []
         if len(candidatos) > 1:
             marcar_resultado("alvo_ambiguo", False)
@@ -1093,7 +1102,9 @@ def executar_intencao_arquivos(
                 )
             return True
         caminho_resolvido = candidatos[0] if len(candidatos) == 1 else resolver_caminho_local(alvo)
-        solicitar_exclusao = getattr(arquivos_mutacao, "solicitar_exclusao", None)
+        solicitar_exclusao: Callable[[str], ResultadoLixeira] | None = getattr(
+            arquivos_mutacao, "solicitar_exclusao", None,
+        )
         if not callable(solicitar_exclusao):
             marcar_resultado("indisponivel", False)
             falar("A lixeira da Laylay não está disponível agora.", "calma", 1)

@@ -27,6 +27,40 @@ _TIPOS_RECURSO_NOMINAL = {
 }
 
 
+_DIRETIVA_INVENTARIO = (
+    r"(?:(?:pode|poderia)\s+)?(?:me\s+)?"
+    r"(?:lista|listar|liste|mostra|mostrar|mostre|fala|fale|diz|diga)"
+)
+_INTERROGATIVO_INVENTARIO = r"(?:que|quais|quant[oa]s?)(?:\s+(?:sao|e))?"
+_DETERMINANTE_INVENTARIO = r"(?:(?:o|a|os|as)\s+)?(?:(?:minhas?|meus?|suas?|seus?)\s+)?"
+_POSSE_INVENTARIO = (
+    r"(?:\s+(?:eu\s+)?(?:tenho|possuo|salvei|guardei)|"
+    r"\s+(?:(?:voce|laylay)\s+)?(?:criou|montou|fez)|"
+    r"\s+sao\s+(?:minhas|suas|da\s+laylay))?"
+)
+_INVENTARIO_PLAYLISTS = re.compile(
+    rf"(?:{_DIRETIVA_INVENTARIO}|{_INTERROGATIVO_INVENTARIO})\s+"
+    rf"{_DETERMINANTE_INVENTARIO}playlists?(?:\s+(?:salvas?|guardadas?))?{_POSSE_INVENTARIO}"
+)
+_INVENTARIO_EMAIL = re.compile(
+    rf"(?:{_DIRETIVA_INVENTARIO}|{_INTERROGATIVO_INVENTARIO}|(?:me\s+)?"
+    rf"(?:leia|ler|resuma|resumir|resumo(?:\s+d[eo]s?)?))\s+"
+    rf"{_DETERMINANTE_INVENTARIO}(?:(?:ultimos?|novos?|recentes?|urgentes?)\s+)?e-?mails?"
+    r"(?:\s+(?:novos?|recentes?|urgentes?|recebidos?|nao\s+lidos?|que\s+(?:chegaram|recebi)|chegaram|recebi))?"
+    r"(?:\s+(?:de\s+)?(?:hoje|ontem|agora|desta\s+semana))?"
+)
+
+
+def recurso_inventario_pedido(texto: str) -> str:
+    """Lê a consulta inteira de uma coleção, sem emprestar verbos de outra oração."""
+    base = normalizar_texto_basico(remover_conector_discursivo_inicial(texto)).rstrip(" .?!")
+    if _INVENTARIO_PLAYLISTS.fullmatch(base):
+        return "playlist"
+    if _INVENTARIO_EMAIL.fullmatch(base):
+        return "email"
+    return ""
+
+
 @dataclass(frozen=True, slots=True)
 class ReferenciaRespostaParaNota:
     tema: str = ""

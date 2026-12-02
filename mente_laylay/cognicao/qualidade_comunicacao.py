@@ -41,7 +41,9 @@ from mente_laylay.cognicao.guardiao_alegacoes import detectar_resultados_operaci
 from mente_laylay.emocoes.leitura_usuario import analisar_intencao_emocional
 from mente_laylay.emocoes.contrato_causal import evento_pode_alterar_estado
 from mente_laylay.cognicao.continuidade_resposta import projetar_contrato_reparo_conversacional
-from mente_laylay.cognicao.quantidade_perguntas import DESCUMPRIDA, DESTINATARIO_DIVERGENTE, pergunta_solicitada_vigente
+from mente_laylay.cognicao.quantidade_perguntas import (
+    DESCUMPRIDA, DESTINATARIO_DIVERGENTE, contar_perguntas_na_fala, pergunta_solicitada_vigente,
+)
 from mente_laylay.cognicao.formato_breve import DESCUMPRIDO as FORMATO_BREVE_DESCUMPRIDO, formato_breve_vigente
 
 
@@ -287,6 +289,17 @@ _PEDIDO_CRIATIVO = re.compile(
     r"letra\s+de\s+m[uú]sica|imagina|imagine)\b",
     re.IGNORECASE,
 )
+_SOFRIMENTO_GRAVE = re.compile(
+    r"\b(?:vontade\s+de\s+(?:continuar\s+)?(?:viv(?:er|endo)|morrer)|"
+    r"(?:quero|quer|queria|preciso)\s+(?:morrer|(?:me|se)\s+matar)|"
+    r"suic[ií]d\w*|autoles[aã]o)\b",
+    re.IGNORECASE,
+)
+_TIRADA_COM_SOFRIMENTO = re.compile(
+    r"\b(?:(?:da|dá|deu|daria)\s+(?:(?:uma|até)\s+)*vontade\s+de\s+morrer|"
+    r"perd(?:e|eu|er|eria|i)\s+(?:a\s+)?vontade\s+de\s+(?:continuar\s+)?viv(?:er|endo))\b",
+    re.IGNORECASE,
+)
 _PERGUNTA_SOCIAL_LAYLAY = re.compile(
     r"\b(?:tudo\s+bem\s+(?:com\s+)?voc[eê]|como\s+(?:voc[eê]|a\s+laylay)\s+"
     r"(?:est[aá]|vai)|e\s+(?:voc[eê]|a\s+laylay))\b",
@@ -362,6 +375,7 @@ _PROBLEMAS_BLOQUEANTES = frozenset({
     "agradecimento_abriu_nova_pergunta",
     "despedida_social_nao_retribuida",
     "escolha_cotidiana_fora_do_ritmo",
+    "hiperbole_grave_em_papo_leve",
     "adiamento_nao_reconhecido",
     "adiamento_nao_foi_curto",
     "conselho_especifico_nao_solicitado",
@@ -521,6 +535,14 @@ def avaliar_qualidade_comunicacao(
     foco = _foco_do_plano(plano)
     resposta_anterior = _normalizar(ultima_resposta)
     plano_atual = dict(plano or {})
+    if _TIRADA_COM_SOFRIMENTO.search(resposta) and not _SOFRIMENTO_GRAVE.search(usuario):
+        from mente_laylay.cognicao.coerencia_preferencia import escolha_nominal_cotidiana
+        from mente_laylay.personalidade.perfil_amizade import selecionar_postura_amizade
+
+        postura = selecionar_postura_amizade(usuario, operacional=bool(plano_atual.get("requer_execucao")))
+        if (postura.nome in {"brincalhona", "opinativa", "firme_debochada"}
+                or escolha_nominal_cotidiana(usuario)) and not _PEDIDO_CRIATIVO.search(usuario):
+            problemas.append("hiperbole_grave_em_papo_leve")
     from mente_laylay.cognicao.metodo_inspecao import metodo_inspecao_incompativel, metodo_inspecao_vigente
     metodo = metodo_inspecao_vigente(plano_atual)
     if metodo is not None and metodo_inspecao_incompativel(resposta, metodo=metodo):
@@ -863,7 +885,7 @@ def avaliar_qualidade_comunicacao(
         ):
             problemas.append("explicacao_permaneceu_nebulosa")
 
-        if pergunta is None and resposta.count("?") > 1:
+        if pergunta is None and contar_perguntas_na_fala(resposta) > 1:
             problemas.append("perguntas_em_excesso")
 
         if _NARRACAO_MECANICA.search(resposta) and not _CONTEXTO_TECNICO_USUARIO.search(usuario):
@@ -993,10 +1015,13 @@ def montar_reparo_parcial_local(
     )
 
     reparo = avaliacao.get("contrato_reparo") or {}
-    if (reparo.get("escopo") != "reconhecimento_estado_pessoal"
-        or plano.get("autoriza_execucao") is not False
+    if (plano.get("autoriza_execucao") is not False
         or anterior is None or anterior.fala_original != original
         or anterior.principal_sha256 != hashlib.sha256(principal.encode("utf-8")).hexdigest()):
+        return None
+    if avaliacao.get("problemas_bloqueantes") == ["afirmacao_interlocutor_sem_apoio"]:
+        return _preservar_contribuicao_casual(original, avaliacao, plano=plano, principal=principal, anterior=anterior)
+    if reparo.get("escopo") != "reconhecimento_estado_pessoal":
         return None
     # Prefira o reconhecimento explícito que o owner já confere sobre o
     # relato. Ele não atesta a realidade do estado nem acrescenta uma causa.
@@ -1013,6 +1038,74 @@ def montar_reparo_parcial_local(
         str(plano["id"]), plano["texto_usuario"], fragmento, SnapshotComandoIA(declaracao),
     )
     return montar_autoria_revisada(principal, fala, (suporte_local, *anterior.partes))
+
+
+def _preservar_contribuicao_casual(
+    original: str, avaliacao: Mapping[str, Any], *, plano: Mapping[str, Any],
+    principal: str, anterior: AutoriaRevisadaProposta,
+) -> AutoriaRevisadaProposta | None:
+    """Preserva enunciados literais quando o eco e a atribuição são separáveis."""
+    from mente_laylay.cognicao.continuidade_resposta import RespostasAnterioresTurno
+    from mente_laylay.cognicao.contratos_turno import SnapshotComandoIA
+    from mente_laylay.cognicao.normalizacao_linguagem import tipo_transformacao_conversacional
+    from mente_laylay.cognicao.referencias_linguagem import enunciados_discursivos, texto_fora_de_citacoes
+    from mente_laylay.cognicao.suporte_autoria import (
+        SuporteAutoriaProposto, conferir_suporte_proposicoes, montar_autoria_revisada,
+    )
+
+    contrato = plano.get("contrato_fala") or {}
+    recentes = contrato.get("respostas_anteriores_turno")
+    texto = anterior.texto_usuario
+    atos = set(contrato.get("atos") or ())
+    if (contrato.get("origem") != "mente_unica" or not atos or atos - {"conversa", "reacao", "agradecimento"}
+        or plano.get("requer_execucao") or plano.get("comandos") or plano.get("fundamentacao_factual")
+        or anterior.turno_id != str(plano.get("id")) or texto != plano.get("texto_usuario")
+        or type(recentes) is not RespostasAnterioresTurno or not recentes.vigente(texto, plano.get("id"))
+        or recentes.turno_id != str(contrato.get("turno_id"))
+        or pergunta_solicitada_vigente(plano) is not None or "?" in texto_fora_de_citacoes(texto)
+        or tipo_transformacao_conversacional(texto) or len(anterior.partes) != 1):
+        return None
+
+    declaracao = anterior.partes[0].declaracao.como_dict()
+    if set(declaracao) != {"estado", "motivos", "proposicoes", "cobertura_textual"}:
+        return None
+    proposicoes = declaracao["proposicoes"]
+    if len(proposicoes) < 2 or any(
+        p["fontes"] or "ato_proposto" in p or "sem_fonte_declarada" in p for p in proposicoes
+    ):
+        return None
+    eco = normalizar_texto_memoria(proposicoes[0]["texto"])
+    if len(eco.split()) < 16 or not any(eco == normalizar_texto_memoria(fala) for fala in recentes.falas):
+        return None
+    unidades = [enunciados_discursivos(p["texto"], separar_ponto_e_virgula=False) for p in proposicoes[1:]]
+    enunciados = [frase for unidade in unidades for frase in unidade]
+    removidos = set(avaliacao.get("trechos_sem_apoio") or ()) - set(
+        enunciados_discursivos(proposicoes[0]["texto"], separar_ponto_e_virgula=False))
+    if (not removidos or any(enunciados.count(trecho) != 1 for trecho in removidos)
+        or any(removidos.intersection(unidade[:-1]) for unidade in unidades)):
+        # Uma afirmação removida do meio da unidade poderia ser premissa
+        # de uma conclusão que continua lá. Nesse caso, preserve o reparo.
+        return None
+    conservadas = [tuple(frase for frase in unidade if frase not in removidos) for unidade in unidades]
+    conservadas = [unidade for unidade in conservadas if unidade]
+    com_pergunta = [contar_perguntas_na_fala(" ".join(unidade)) > 0 for unidade in conservadas]
+    # Se a própria autora apresentou um acompanhamento como unidade com
+    # pergunta, só dispense essa unidade no sufixo e após conteúdo autônomo.
+    # Nunca corte o meio de uma unidade para forçar uma contagem.
+    limite = com_pergunta.index(True) if any(com_pergunta) else len(com_pergunta)
+    if not all(com_pergunta[limite:]):
+        return None
+    restantes = [frase for unidade in conservadas[:limite] for frase in unidade]
+    if not 1 <= len(restantes) <= 8 or any(
+        original.count(frase) != 1 or not frase.endswith((".", "!")) or len(frase) > 500 for frase in restantes
+    ):
+        return None
+    fala = " ".join(restantes)
+    _, suporte = conferir_suporte_proposicoes({
+        "fala": fala, "suporte_proposicoes": [{"texto": frase, "fontes": []} for frase in restantes],
+    })
+    parte = SuporteAutoriaProposto(anterior.turno_id, texto, fala, SnapshotComandoIA(suporte))
+    return montar_autoria_revisada(principal, fala, (parte,))
 
 
 def montar_pacote_reparo_comunicacao(
@@ -1261,9 +1354,22 @@ def montar_mensagens_reparo_comunicacao(
         if (type(respostas_recentes) is RespostasAnterioresTurno
                 and respostas_recentes.texto_usuario == texto_usuario
                 and 'resposta_repetida_literal' in (avaliacao.get('problemas') or ())):
-            payload['troca_recente'] = respostas_recentes.contexto_sem_reuso(
-                historico, fala_rejeitada, colagem_com_interlocutor=reparo_parcial.get('colagem_com_interlocutor') is True,
+            from mente_laylay.cognicao.seletor_contexto import inicio_contexto_discursivo
+
+            inicio = inicio_contexto_discursivo(historico, len(historico) - 1)
+            payload['troca_recente'], pedidos_respondidos = respostas_recentes.contexto_sem_reuso(
+                historico[inicio:], fala_rejeitada, colagem_com_interlocutor=reparo_parcial.get('colagem_com_interlocutor') is True,
             )
+            from mente_laylay.cognicao.referencias_linguagem import enunciados_discursivos
+            textos_respondidos = pedidos_respondidos.union(
+                frase for pedido in pedidos_respondidos for frase in enunciados_discursivos(pedido)
+            )
+            # Referências declarativas podem continuar disponíveis. Uma
+            # pergunta já respondida não volta como tarefa ou evidência.
+            payload['fontes_dialogo'] = [
+                fonte for fonte in payload['fontes_dialogo']
+                if fonte['content'] not in textos_respondidos
+            ]
             instrucao += (
                 ' Responda ao pedido atual, '
                 'preservando a cena da troca recente quando necessária. As falas anteriores '
@@ -1422,7 +1528,23 @@ def montar_mensagens_reparo_comunicacao(
         if bloqueios == {'repeticao_interna_de_enunciado'}:
             payload.pop("rascunho_rejeitado", None)
         instrucao += " Apresente a escolha ou conclusão uma vez e acrescente só o que trouxer conteúdo novo."
+    if "hiperbole_grave_em_papo_leve" in bloqueios:
+        instrucao += " Preserve a resposta ao assunto e troque a hipérbole de sofrimento por humor leve ou só pela escolha."
     from mente_laylay.personalidade.perfil_amizade import orientar_registro_amizade
+    from mente_laylay.personalidade.proporcao_resposta import classificar_proporcao
+
+    if (reparo.get("estrategia") == "resposta_direta"
+            and not reparo.get("referente") and not reparo.get("permite_metafora")
+            and set(reparo.get("atos_obrigatorios") or ()) in ({"conversa"}, {"pergunta"})
+            and bloqueios <= {"resposta_repetida_literal", "citacao_incompleta_na_autoria"}
+            and bloqueios and classificar_proporcao(texto_usuario) in {"curta", "objetiva", "normal"}):
+        payload["contrato_de_reparo"]["max_frases"] = min(2, int(reparo.get("max_frases") or 2))
+        instrucao = (
+            "Em até duas frases, acrescente uma resposta ou observação nova sobre o ponto atual. "
+            "Use o histórico só para resolver referências. Termine quando entregar o ponto atual, "
+            "sem recapitular a conversa, comentar a correção ou devolver uma pergunta de cortesia. "
+            "Use discurso indireto se a citação não for indispensável. "
+        ) + instrucao
     instrucao += " " + orientar_registro_amizade(permite_metafora=reparo.get("permite_metafora") is True)
     payload['contrato_de_reparo'] = projetar_contrato_reparo_conversacional(payload['contrato_de_reparo'])
     return [

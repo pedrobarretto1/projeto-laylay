@@ -436,6 +436,9 @@ def realizacoes_fala_historica(
 def avaliar_fala_historica(fala: str, *, plano: Mapping[str, Any]) -> dict[str, Any] | None:
     """Valida escopo e cobertura pelo owner, nunca por autoaprovação da LLM."""
     contrato = plano.get("contrato_fala")
+    citacao = avaliar_citacao_publicada(fala, plano=plano)
+    if citacao is not None:
+        return citacao
     if isinstance(contrato, Mapping) and "retomada_criacao" in contrato:
         from mente_laylay.cognicao.retomada_criacao import avaliar_retomada_criacao
         return avaliar_retomada_criacao(fala, plano=plano)
@@ -495,6 +498,33 @@ def avaliar_fala_historica(fala: str, *, plano: Mapping[str, Any]) -> dict[str, 
         "realizacao_vinculada": realizacao_vinculada,
         "partes_pendentes": [p.indice for p in partes if p.pendente],
         "prova_semantica_livre": False, "autoriza_execucao": False,
+    }
+
+
+def avaliar_citacao_publicada(fala: str, *, plano: Mapping[str, Any]) -> dict[str, Any] | None:
+    from mente_laylay.cognicao.continuidade_resposta import RespostasAnterioresTurno
+
+    contrato = plano.get('contrato_fala') or {}
+    fonte = contrato.get('respostas_anteriores_turno')
+    if (type(fonte) is not RespostasAnterioresTurno or fonte.citacao_solicitada is None
+            or contrato.get('origem') != 'mente_unica' or contrato.get('autoriza_execucao') is not False
+            or str(contrato.get('turno_id')) != fonte.turno_id
+            or not fonte.vigente(plano.get('texto_usuario'), plano.get('id'))
+            or plano.get('autoriza_execucao') is not False or plano.get('requer_execucao')
+            or plano.get('comandos')):
+        return None
+    literal = fonte.citacao_solicitada
+    esperada = f'Eu respondi: «{literal}»' if literal else 'Qual era a mensagem que você quer que eu retome?'
+    coberta = ' '.join(str(fala or '').split()) == ' '.join(esperada.split())
+    return {
+        'fala': esperada,
+        'problemas': [] if coberta else ['citacao_publicada_sem_vinculo'],
+        'acao': 'aceita' if coberta else 'ajustada',
+        'cobertura': ('citacao_publicada' if literal else 'esclarecimento_historico') if coberta else 'ausente',
+        'fonte_valida': bool(literal),
+        'realizacao_vinculada': True,
+        'prova_semantica_livre': False,
+        'autoriza_execucao': False,
     }
 
 

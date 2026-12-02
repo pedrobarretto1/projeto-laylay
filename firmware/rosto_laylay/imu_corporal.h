@@ -110,34 +110,44 @@ struct EstadoImuCorporal {
 };
 #if LAYLAY_IMU
 EstadoImuCorporal imu;
+#include "manuseio_emocional.h"
 // Continuidade expressiva sobre a classificação já medida, sem outra decisão motora.
 enum class PosturaImu { Comum, Lateral, Vertical, Invertida };
 struct EpisodioManuseio {
   const char *fase="TRANQUILA",*anterior="ESTAVEL";
   uint32_t inicio=0,mudouEm=0,ultimoEpisodio=0,sequencia=0;
   unsigned repeticoes=0;
+  uint32_t idEpisodio=0;
+  int emocaoInicial=0,nivelInicial=1;
+  PerfilManuseioEmocional perfil=perfilManuseio(0);
+  bool protestando=false;
   PosturaImu postura=PosturaImu::Comum;
   uint32_t posturaDesde=0;
-  void atualizar(uint32_t t,const char *m,bool valido,PosturaImu medida=PosturaImu::Comum) {
+  void atualizar(uint32_t t,const char *m,bool valido,PosturaImu medida=PosturaImu::Comum,int emo=0,int n=1) {
     const char *nova="TRANQUILA";
-    if(!valido) { anterior="ESTAVEL";inicio=0;repeticoes=0;ultimoEpisodio=0;postura=PosturaImu::Comum; }
+    if(!valido) { anterior="ESTAVEL";inicio=0;repeticoes=0;ultimoEpisodio=0;postura=PosturaImu::Comum;protestando=false; }
     else {
       bool alterado=strcmp(m,"ESTAVEL")!=0;
       if (postura!=medida) {postura=medida;posturaDesde=t;}
       if(alterado && !strcmp(anterior,"ESTAVEL")) {
         repeticoes=ultimoEpisodio && uint32_t(t-ultimoEpisodio)<20000?min(3u,repeticoes+1):1;
         ultimoEpisodio=inicio=t;
+        ++idEpisodio;
+        emocaoInicial=emo; nivelInicial=n;
+        perfil=perfilManuseio(emo);protestando=false;
       }
       const bool posturaConfirmada = alterado && uint32_t(t-posturaDesde)>=140;
-      const bool insiste = repeticoes>1 || uint32_t(t-posturaDesde)>=1250;
+      const unsigned tolerancia=toleranciaManuseio(emocaoInicial,nivelInicial,repeticoes);
+      const bool insiste = alterado && uint32_t(t-inicio)>=tolerancia;
+      if(insiste)protestando=true;
       if(posturaConfirmada && postura==PosturaImu::Invertida) nova=insiste?"PROTESTO_INVERTIDA":"INVERTIDA";
       else if(posturaConfirmada && postura==PosturaImu::Vertical) nova=insiste?"PROTESTO_VERTICAL":"EM_PE";
       else if(posturaConfirmada && postura==PosturaImu::Lateral) nova=insiste?"PROTESTO_LATERAL":"LATERAL";
-      else if(!strcmp(m,"TOMBADA") || !strcmp(m,"POSSIVEL_LEVANTAMENTO")) nova="DESORIENTADA";
-      else if(!strcmp(m,"MOVIMENTO_BRUSCO")) nova=uint32_t(t-inicio)>700 || repeticoes>1?"RESMUNGO":"SUSTO";
-      else if(!strcmp(m,"INCLINADA")) nova=uint32_t(t-inicio)>1200 || repeticoes>1?"DESCONFIADA":"CURIOSA";
+      else if(!strcmp(m,"TOMBADA") || !strcmp(m,"POSSIVEL_LEVANTAMENTO")) nova=insiste?"RESMUNGO":"DESORIENTADA";
+      else if(!strcmp(m,"MOVIMENTO_BRUSCO")) nova=(insiste || uint32_t(t-inicio)>700)?"RESMUNGO":"SUSTO";
+      else if(!strcmp(m,"INCLINADA")) nova=insiste?"RESMUNGO":"CURIOSA";
       else if(strcmp(anterior,"ESTAVEL")) { inicio=t;nova="RECOMPONDO"; }
-      else if(!strcmp(fase,"RECOMPONDO") && uint32_t(t-inicio)<3000) nova="RECOMPONDO";
+      else if(!strcmp(fase,"RECOMPONDO") && uint32_t(t-inicio)<perfil.recuperacao) nova="RECOMPONDO";
       if(!alterado && ultimoEpisodio && uint32_t(t-ultimoEpisodio)>=20000) repeticoes=0;
       anterior=m;
     }
@@ -252,7 +262,7 @@ bool admitirMotorManuseio(uint32_t seq) {
 void interromperMotorPorManuseio() {
   if(motorEmUso() && conectado && sessao[0])
     responder("HAZARD 1 %s %lu 0 MANUSEIO\n",sessao,(unsigned long)sequenciaMotor);
-  pararMotor();
+  pararMotorMotivo("MANUSEIO");
 }
 float olharManuseio() {
   if(!imu.recente(millis()) || !imu.calibrada)return 0;
@@ -286,11 +296,17 @@ int expressaoManuseio() {
   return !strcmp(f,"DESORIENTADA")?2:!strcmp(f,"RESMUNGO") || !strcmp(f,"DESCONFIADA")?3:
       !strcmp(f,"RECOMPONDO")?4:!strcmp(f,"SUSTO")?1:0;
 }
+// Return expressive geometry only, preserving the safety classifier.
+int emocaoManuseioVisual(){return episodioManuseio.emocaoInicial;}
+float recuperacaoManuseioVisual(uint32_t agora){
+  const auto &ep=episodioManuseio;
+  return !strcmp(ep.fase,"RECOMPONDO")?min(1.f,float(uint32_t(agora-ep.inicio))/ep.perfil.recuperacao):0.f;
+}
 void atualizarReacaoManuseio(uint32_t agora) {
   bool bloqueio=manuseioBloqueiaMotor(agora);
   if(bloqueio && !bloqueioManuseioAnterior) {
     // Cancela o episódio, preservando a concessão: sem recuos no colo.
-    pararMotor();
+    pararMotorMotivo("MANUSEIO");
 #if LAYLAY_PROTECAO_CORPORAL
     if(reflexoProtecaoAtivo())
       terminarProtecao(!strcmp(causaProtecao,"OBSTACULO") ? "ESPERA_BUSCA" : "BLOQUEADA",agora);
@@ -300,14 +316,20 @@ void atualizarReacaoManuseio(uint32_t agora) {
   const char *m=manuseioImu();
   uint32_t anteriorFase=episodioManuseio.sequencia;
   episodioManuseio.atualizar(agora,m,imu.recente(agora) && imu.calibrada && conectado
-      && uint32_t(agora-ultimoPacote)<ttl,posturaPelaGravidade());
+      && uint32_t(agora-ultimoPacote)<ttl,posturaPelaGravidade(),emocao,nivel);
   if(!strcmp(imu.manuseio,"MOVIMENTO_BRUSCO")) sustoManuseioAte=agora+1100;
-  if(conectado && uint32_t(agora-ultimoPacote)<ttl && episodioManuseio.sequencia!=anteriorFase
-      && expressaoManuseio() && uint32_t(agora-ultimoSomManuseio)>3500
-      && !somExpressivoAtivo) {
-    const int expressao=expressaoManuseio();
-    tipoSomExpressivo=expressao==3 || expressao==9 ? 11 : expressao==4 || expressao==5 ? 6 : 9;
-    indiceNotaSom=0;
+  const auto &ep=episodioManuseio;
+  const int expressao=expressaoManuseio();
+  const bool transicao=ep.sequencia!=anteriorFase;
+  const bool protesto=expressao==3||expressao==9;
+  const bool repeticaoSom=protesto && uint32_t(agora-ultimoSomManuseio)>=ep.perfil.intervaloSom;
+  if(conectado && uint32_t(agora-ultimoPacote)<ttl && !falando && !bipInicioAtivo
+      && expressao && (transicao || repeticaoSom) && !somExpressivoAtivo
+      && (!somJaTocou || uint32_t(agora-ultimoInicioSom)>=1500)) {
+    // A postura extrema conserva o som de susto, mesmo alegre.
+    tipoSomExpressivo=expressao==4?ep.perfil.somRecuperacao:
+      protesto?ep.perfil.somProtesto:expressao==1||expressao==8?9:ep.perfil.somInicial;
+    indiceNotaSom=0;++ocorrenciaSomAlerta;
     ultimoInicioSom=inicioNotaSom=ultimoSomManuseio=agora;
     somExpressivoAtivo=somJaTocou=true;aplicarNotaSom();
   }
@@ -324,6 +346,8 @@ float olharManuseio() {return 0;}
 float olharVerticalManuseio() {return 0;}
 float pesoOlharManuseio() {return 0;}
 int expressaoManuseio() {return 0;}
+int emocaoManuseioVisual(){return 0;}
+float recuperacaoManuseioVisual(uint32_t){return 0;}
 #endif
 void processarConsultaImu(const char *entrada) {
   char pacote[64],*campos[3];uint32_t seq;
@@ -334,13 +358,13 @@ void processarConsultaImu(const char *entrada) {
   // publicar estado EXPIRADA com manuseio ainda ESTAVEL (ou o inverso).
   const uint32_t agora=millis();
   const char *estado=estadoImu(agora);
-  responder("IMU 1 %lu 104 %s %lu %u %ld %ld %ld %ld %ld %s %u %s %lu %lu %u\n",(unsigned long)seq,
+  responder("IMU 1 %lu 104 %s %lu %u %ld %ld %ld %ld %ld %s %u %s %lu %lu %u %lu\n",(unsigned long)seq,
       estado,imu.amostra?(unsigned long)(agora-imu.medidaEm):4294967295UL,
       imu.calibrada?1:0,lroundf(imu.roll*100),lroundf(imu.pitch*100),lroundf(imu.yaw*100),
       lroundf(imu.gz*100),lroundf(imu.norma*1000),manuseioImu(agora),unsigned(identidadeImu),
       !strcmp(estado,"PRONTA")?episodioManuseio.fase:"DESCONHECIDA",
       (unsigned long)episodioManuseio.sequencia,(unsigned long)(agora-episodioManuseio.mudouEm),
-      episodioManuseio.repeticoes);
+      episodioManuseio.repeticoes,(unsigned long)episodioManuseio.idEpisodio);
 #else
   responderLinha("ERROR 1 IMU_DESABILITADA");
 #endif

@@ -24,12 +24,15 @@ except Exception:  # pragma: no cover
     pyautogui = None
 
 try:
-    from AppOpener import open as open_app
-    from AppOpener import close as close_app
+    import AppOpener
+    open_app = AppOpener.open
+    close_app = AppOpener.close
+    listar_apps_instalados_appopener = getattr(AppOpener, "give_appnames", None)
     APP_OPENER_AVAILABLE = True
 except Exception:
     open_app = None
     close_app = None
+    listar_apps_instalados_appopener = None
     APP_OPENER_AVAILABLE = False
 
 
