@@ -1,5 +1,7 @@
 # Corpo da Laylay pela rede local
 
+**Versao atual:** para instalar a partir do GitHub, consulte [distribuicao/LEIA-ME.md](distribuicao/LEIA-ME.md). Os exemplos de pulsos e evidencias antigos abaixo sao historicos.
+
 O ESP32-C3 entra no Wi-Fi de 2,4 GHz do roteador e oferece um servidor TCP
 local na porta 8765. O PC continua na sua rede. Não é necessário servidor na
 internet nem mudar a montagem: OLED SDA8/SCL9; ponte GPIO1/2/3/4 e SLEEP7.

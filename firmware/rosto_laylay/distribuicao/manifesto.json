@@ -1,0 +1,33 @@
+{
+  "perfil": "exploracao_chao",
+  "hardware": "ESP32-C3 Super Mini / N20 / SSD1306 / VL53L0X frontal / MPU",
+  "source_commit": "56e06ba4b247756e6c1aa6df2de6357875517ee2",
+  "fqbn": "esp32:esp32:esp32c3:CDCOnBoot=cdc,PartitionScheme=min_spiffs",
+  "esp32_core": "3.3.11",
+  "build_property": "compiler.cpp.extra_flags=-DLAYLAY_PWM_MINIMO_MOTOR=170 -DLAYLAY_PWM_MAXIMO_MOTOR=255 -DLAYLAY_SENSORES_DISTANCIA=1 -DLAYLAY_SENSOR_BORDA=0 -DLAYLAY_PROTECAO_CORPORAL=1 -DLAYLAY_WIFI=1 -DLAYLAY_BLE=1 -DLAYLAY_HABILITAR_MOTORES_BANCADA=1 -DLAYLAY_LIMITE_MOTOR_TESTE_MS=5000 -DLAYLAY_IMU=1 -DLAYLAY_IMU_INVERTIDA_X=1 -DLAYLAY_IMU_REPOUSO_ROLL_CG=-1119 -DLAYLAY_IMU_REPOUSO_PITCH_CG=276 -DLAYLAY_SOM_PONTE=0 -DLAYLAY_TESTE_PARTIDA_ESCALONADA=1 -DLAYLAY_POLARIDADE_MOTOR_ESQUERDO=-1 -DLAYLAY_POLARIDADE_MOTOR_DIREITO=-1",
+  "libraries": {
+    "Adafruit BusIO": "1.17.4",
+    "Adafruit GFX Library": "1.13.0",
+    "Adafruit SSD1306": "2.5.17",
+    "Adafruit_VL53L0X": "1.2.5"
+  },
+  "app_offset": "0x10000",
+  "partition_offset": "0x8000",
+  "partition_reference_only": true,
+  "files": {
+    "rosto_laylay.ino.bin": {
+      "bytes": 1433536,
+      "sha256": "1f011ed3c0e290ad442b64f7f4f9bf074f2c1c2af7278a41a5f95aff40faa651"
+    },
+    "rosto_laylay.ino.partitions.bin": {
+      "bytes": 3072,
+      "sha256": "0a8b5720e7b77ff11f1462458c3a509dee79224e5279898f26d6a2e3ae0517b7"
+    }
+  },
+  "limitations": [
+    "sensor inferior desativado",
+    "MPU calibrado para a montagem atual",
+    "nao e imagem completa para placa virgem",
+    "NVS e pareamento nao incluidos"
+  ]
+}

@@ -1,6 +1,8 @@
 param(
     [switch]$Preparar,
     [switch]$SomentePreparar,
+    [switch]$Corpo,
+    [switch]$Explorar,
     [string]$AmbientePython = (Join-Path $env:LOCALAPPDATA 'Laylay\python314')
 )
 
@@ -21,11 +23,23 @@ if ($Preparar -or $SomentePreparar) {
     if (-not (Test-Path -LiteralPath $Configuracao)) {
         [IO.File]::Copy((Join-Path $Raiz 'configuracao.codigo.example.env'), $Configuracao)
     }
-    if ($SomentePreparar) { return }
+
 }
 if (-not (Test-Path -LiteralPath $Python -PathType Leaf)) {
     throw 'Ambiente Python ausente. Execute este script com -Preparar.'
 }
+
+if ($Explorar -and -not $Corpo) { throw 'Use -Corpo junto de -Explorar para autorizar o passeio.' }
+if ($Corpo) {
+    $argsCorpo = @()
+    if ($Explorar) { $argsCorpo += '--explorar' }
+    & $Python (Join-Path $Raiz 'scripts\preparar_perfil_corpo.py') @argsCorpo
+    if ($LASTEXITCODE -ne 0) { throw 'Falha ao preparar o perfil corporal.' }
+    if (-not $SomentePreparar -and -not (Test-Path -LiteralPath (Join-Path $Raiz 'memoria\corpo_wifi.json'))) {
+        throw 'Pareie o ESP32 por USB com o configurador antes de iniciar pelo Wi-Fi. Consulte firmware/rosto_laylay/distribuicao/LEIA-ME.md.'
+    }
+}
+if ($SomentePreparar) { return }
 
 Push-Location -LiteralPath $Raiz
 try {

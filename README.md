@@ -25,6 +25,15 @@ Na primeira preparação, o script cria `configuracao.env` se ainda não existir
 Consulte `.env.example` para opções de integração. Ao atualizar sua
 instalação, guarde `configuracao.env`, `memoria` e `playlists.json`.
 
+## Corpo robotico com exploracao emocional
+
+A instalacao generica inicia sem passeio por seguranca. Para o corpo fisico
+atual, siga o [guia de instalacao do corpo](firmware/rosto_laylay/distribuicao/LEIA-ME.md).
+O pacote inclui o firmware app0 validado, manifesto com flags exatos e um
+modo explicito `-Corpo -Explorar` para preparar a configuracao local.
+O pareamento e as senhas continuam privados. Nao habilite movimento em
+uma montagem diferente ou perto de bordas.
+
 ## Modelo neural de comandos
 
 A implementação está em `mente_laylay/neural`. Os modelos treinados, dados
