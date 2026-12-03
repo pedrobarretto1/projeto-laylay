@@ -149,7 +149,9 @@ _DESCRICAO_DOMINIO = {
     ),
     "navegador": (
         "consultar a aba ativa e as abas abertas; abrir sites, pesquisar, controlar mídia, "
-        "resumir o conteúdo da página atual, interagir com controles identificados de páginas, "
+        "resumir e rolar a página atual, voltar no histórico, ir ao início do site, buscar no site, "
+        "selecionar links e controles de navegação pelo rótulo e colocar vídeo em tela cheia "
+        "com a extensão do Chrome conectada. "
         "fechar abas e capturar a tela. "
         "A leitura não autoriza ações e comandos arbitrários de página não são expostos"
     ),
@@ -291,6 +293,7 @@ _TERMOS_DOMINIO = {
         "executar enquanto fala", "agir enquanto fala", "executar enquanto voce fala",
         "executar enquanto você fala", "acoes enquanto fala", "ações enquanto fala",
         "enquanto voce fala", "enquanto você fala",
+        "apresentacao do tcc", "apresentacao da laylay",
     ),
     "avatar": ("avatar", "skin", "skins", "png", "emocao visual", "animação do avatar"),
     "personalidade": (
@@ -1338,12 +1341,14 @@ class MapaHabilidadesRuntime:
                 "quando consigo conferir o documento e a gravação."
             )
         if "navegador" in dominios:
+            navegador = dict(self._operacional().get("navegador") or {})
+            if navegador.get("disponivel") is False:
+                return "Posso trabalhar com abas e páginas quando a extensão do Chrome estiver conectada. Ela está indisponível agora."
             return (
-                "Consigo consultar a aba ativa e as abas abertas, resumir a página atual, abrir sites, "
-                "pesquisar, controlar mídia e interagir com controles de página que a habilidade "
-                "reconheça. A leitura do "
-                "navegador não autoriza uma ação por conta própria, e eu não exponho um comando "
-                "arbitrário de página; cada ação real continua passando pelo porteiro e pelo executor."
+                "Com a extensão do Chrome conectada, consigo rolar a aba ativa, voltar no histórico, "
+                "ir à página inicial, pesquisar no site e selecionar links ou controles de navegação "
+                "pelo nome. Posso colocar um vídeo em tela cheia. O Chrome pode pedir um clique seu. "
+                "Por exemplo, peça «rola a página pra baixo» ou «clica no link Programação»."
             )
         if "sistema" in dominios and re.search(
             r"\b(?:organiz|posicion|divid|esquerda|direita|janela)\w*\b", t,
@@ -1431,6 +1436,14 @@ class MapaHabilidadesRuntime:
                 "uma memória durável. Consultar essa memória é somente leitura e não autoriza ações."
             )
         if "cooperacao" in dominios:
+            if "apresentacao do tcc" in t or "apresentacao da laylay" in t:
+                navegador = (mapa.get("dominios") or {}).get("navegador", {})
+                if navegador.get("estado") == "indisponivel":
+                    return "Para apresentar o TCC, preciso que a extensão da Laylay esteja conectada ao Chrome."
+                return (
+                    "Quando você disser «começa a apresentação do TCC», posso narrar e navegar "
+                    "na página do projeto. Você pode interromper com «para a apresentação»."
+                )
             return (
                 "Consigo combinar habilidades por um único plano. No primeiro fluxo ativo, uso uma "
                 "referência temporária ao texto copiado para criar um arquivo, sem guardar o texto no "

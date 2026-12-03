@@ -369,6 +369,13 @@ class ChromeComandosRuntime:
     def enviar(self, action: str | None = None, payload: dict | None = None) -> bool:
         return validar_e_enviar_comando(self.contexto_getter() or {}, action, payload)
 
+    def atuar_na_pagina(self, operacao: dict[str, Any]) -> dict[str, Any]:
+        ctx = self.contexto_getter() or {}
+        if (ctx.get("modo_jogo_ativo") or (lambda: False))():
+            return {"status": "game_mode"}
+        executar = ctx.get("executar_acao_pagina")
+        return executar(operacao) if callable(executar) else {"status": "offline"}
+
     def enviar_detalhado(
         self, action: str | None = None, payload: dict | None = None,
     ) -> dict[str, Any]:

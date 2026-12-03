@@ -55,6 +55,7 @@ HABILIDADE_POR_INTENT = {
     "CLOSE_TAB": "navegador",
     "CLOSE_IDLE_TABS": "navegador",
     "LIST_TABS": "navegador",
+    "BROWSER_PAGE_ACTION": "navegador",
     "SWITCH_PREVIOUS_TAB": "navegador",
     "SEARCH": "pesquisa",
     "SITE_ENTER": "pesquisa",

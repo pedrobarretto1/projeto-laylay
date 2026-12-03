@@ -44,6 +44,7 @@ from mente_laylay.cognicao.esclarecimento_operacional import (
     limpar_esclarecimento_operacional,
 )
 from mente_laylay.cognicao.contratos_turno import ComplementoConversacionalTurno, ContratoOcorrenciaTurno
+from mente_laylay.cognicao.identidade_conversacional import separar_vocativo_inicial_laylay
 from mente_laylay.cognicao.decisao_turno import motivo_divergencia_ocorrencia_turno
 from mente_laylay.cognicao.gramatica_operacional import referencia_resposta_para_nota
 from mente_laylay.cognicao.modalidade_turno import (
@@ -894,10 +895,17 @@ class ComandosImediatosRuntime:
             if not texto:
                 return False
 
+        if autoriza_execucao_efetiva(turno_prioritario):
+            _, texto = separar_vocativo_inicial_laylay(texto)
+
         contexto_prioritario = dict(ns)
         contexto_prioritario["mente_integrada_estado"] = getattr(
             estado_runtime, "mental", {},
         )
+
+        apresentacao = ns.get("_apresentacao_tcc_runtime")
+        if apresentacao is not None and apresentacao.processar(texto, turno_prioritario):
+            return True
 
         porteiro = ns.get("_porteiro_runtime")
         confirmar_abas = getattr(porteiro, "processar_confirmacao", None)
@@ -1770,7 +1778,7 @@ class ComandosImediatosRuntime:
         )
         if continuacao_web or intent_imediato in {
             "LIST_TABS", "SWITCH_PREVIOUS_TAB", "MEDIA_CONTROL", "MUSIC_STATUS",
-            "IOT_CONTROL",
+            "IOT_CONTROL", "BROWSER_PAGE_ACTION",
         }:
             if not _candidato_prioritario_autorizado(
                 candidato_imediato,

@@ -45,6 +45,7 @@ from mente_laylay.autonomia.roteador_deterministico import (
 )
 from mente_laylay.cognicao.intencao_visual_jogo import detectar_pedido_visao_jogo
 from mente_laylay.cognicao.gramatica_corpo import detectar_intencao_corpo
+from mente_laylay.cognicao.comandos_pagina import detectar_comando_pagina
 from mente_laylay.cognicao.referencias_linguagem import (
     extrair_indice_referencia_ordinal,
     separar_alvo_e_complemento_foco,
@@ -134,6 +135,11 @@ def detectar_intencao_deterministica_mente(texto: str, ctx: Mapping[str, Any]) -
     candidato_corpo = detectar_intencao_corpo(texto)
     if compativel(candidato_corpo):
         return candidato_corpo
+    candidato_pagina = detectar_comando_pagina(texto)
+    # Na busca dentro de um site, "música", "arquivo" etc. podem ser parte
+    # da consulta, não o tipo do recurso sobre o qual vamos operar.
+    if candidato_pagina and not analisar_protecao_operacional(texto).get("bloqueia_execucao"):
+        return candidato_pagina
 
     def _candidato_iot_seguro() -> Dict[str, Any] | None:
         # Reusar correção/moldura canônicas sem a projeção que apaga sinais.

@@ -22,7 +22,7 @@ _INTENTS_POR_DOMINIO = {
     "navegador": {
         "CLOSE_TAB", "CLOSE_IDLE_TABS", "OPEN_URL", "SITE_ENTER",
         "SCREEN_CAPTURE", "SEARCH", "RESUMIR_PAGINA", "LIST_TABS",
-        "SWITCH_PREVIOUS_TAB",
+        "SWITCH_PREVIOUS_TAB", "BROWSER_PAGE_ACTION",
     },
     "visao": {"GAME_VISION", "VISION_QUERY"},
     "agenda": {
@@ -51,7 +51,7 @@ _INTENTS_POR_DOMINIO = {
         "PEOPLE_REMEMBER", "PEOPLE_QUERY", "PEOPLE_LIST", "PEOPLE_FORGET",
     },
     "memoria": {"LEARNING_QUERY"},
-    "cooperacao": {"COOPERATIVE_PLAN"},
+    "cooperacao": {"COOPERATIVE_PLAN", "APRESENTACAO_TCC"},
     "conversa": {"WEATHER", "SUGGEST_ACTION"},
 }
 
@@ -134,6 +134,9 @@ _CONFIRMACAO_POR_INTENT = {
     "SWITCH_PREVIOUS_TAB": (
         "estado_observado",
         "a extensão troca a aba e a aba ativa é relida antes da confirmação",
+    ),
+    "BROWSER_PAGE_ACTION": (
+        "variavel", "a extensão confirma navegação, rolagem ou estado do controle na aba ativa",
     ),
     "OPEN_URL": ("estado_observado", "a URL ou aba aberta é relida"),
     "SITE_ENTER": ("variavel", "a solicitação pode ser aceita sem observar o conteúdo final"),
@@ -219,6 +222,10 @@ _CONFIRMACAO_POR_INTENT = {
     "COOPERATIVE_PLAN": (
         "estado_observado",
         "o coordenador acompanha as etapas e só confirma após o executor reler o resultado",
+    ),
+    "APRESENTACAO_TCC": (
+        "estado_observado",
+        "cada navegação ou rolagem é confirmada na aba local vinculada pelo Chrome",
     ),
     "WEATHER": ("retorno_dados", "o provedor devolve dados meteorológicos válidos"),
     "SUGGEST_ACTION": ("indisponivel", "é apenas uma sugestão e não executa efeito"),
@@ -360,7 +367,8 @@ _CONTRATO_POR_DOMINIO = {
         },
     },
     "cooperacao": {
-        "invocacao_natural": ("faz estas etapas juntas", "salva o que eu copiei em um arquivo chamado estudo"),
+        "invocacao_natural": ("faz estas etapas juntas", "salva o que eu copiei em um arquivo chamado estudo",
+                              "começa a apresentação do TCC", "para a apresentação"),
         "proprietario": "mente_laylay.autonomia.orquestracao_cooperativa",
         "dependencias": ("porteiro", "executores participantes"),
         "limites": "cada etapa mantém autorização e evidência próprias; no fluxo texto copiado para arquivo, progresso e conclusão são separados, com sobreposição condicionada à disponibilidade do áudio",
@@ -407,6 +415,7 @@ _CONTRATO_POR_DOMINIO = {
 }
 
 _PROPRIETARIO_POR_INTENT = {
+    "APRESENTACAO_TCC": "mente_laylay.autonomia.apresentacao_tcc",
     "RESUMIR_PAGINA": "mente_laylay.autonomia.comandos_imediatos",
     "NOTIFICATIONS": "mente_laylay.autonomia.central_notificacoes",
     "WEATHER": "mente_laylay.autonomia.executor_informacoes",

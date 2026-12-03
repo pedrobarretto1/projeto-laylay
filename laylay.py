@@ -3996,6 +3996,26 @@ _registro_servicos_aplicacao_runtime.publicar(
     _mostrar_diagnostico_mente=_mostrar_diagnostico_mente,
 )
 
+from pathlib import Path as _CaminhoApresentacaoTcc
+from mente_laylay.autonomia.apresentacao_tcc import (
+    criar_apresentacao_tcc_runtime as _criar_apresentacao_tcc_runtime,
+    narrar_amostra_ram as _narrar_amostra_ram_tcc,
+)
+
+_apresentacao_tcc_runtime = _criar_apresentacao_tcc_runtime(
+    raiz=_CaminhoApresentacaoTcc(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent,
+    quadro=_quadro_cooperacao_runtime,
+    governanca=_orquestrador_cooperativo_runtime.governanca,
+    executor=_orquestrador_cooperativo_runtime.executor_plano,
+    leitura=_registro_navegador_leitura_runtime,
+    operacoes=_registro_navegador_operacoes_runtime,
+    anunciar=_orquestrador_fala_runtime.anunciar_etapa,
+    falar=falar_com_lipsync,
+    vigencia_getter=_gerenciador_conversas_runtime.id_ativo,
+    amostrar_ram=lambda: _narrar_amostra_ram_tcc(psutil),
+)
+_registro_servicos_aplicacao_runtime.publicar(_apresentacao_tcc_runtime=_apresentacao_tcc_runtime)
+
 _comandos_imediatos_runtime, _contexto_inicio_chat_runtime = (
     _composicao_entrada_interacao_runtime.conectar(
         servicos=_registro_servicos_aplicacao_runtime.snapshot(),

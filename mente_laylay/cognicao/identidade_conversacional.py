@@ -21,6 +21,11 @@ IDENTIDADE_USUARIO = {
     "papel": "usuario e interlocutor",
 }
 
+_VOCATIVO_INICIAL_COM_VIRGULA = re.compile(
+    rf"^(?:{'|'.join(map(re.escape, IDENTIDADE_LAYLAY['apelidos']))})\s*,\s*(?=\S)",
+    re.IGNORECASE,
+)
+
 # Flexão de perspectiva, sem sinonímia, alteração de tempo ou juízo factual.
 _FLEXOES_AUTORREFERENCIA = {
     "pode": "posso", "consegue": "consigo", "acha": "acho", "pensa": "penso",
@@ -32,6 +37,15 @@ _FLEXOES_AUTORREFERENCIA = {
 def flexao_primeira_pessoa_assistente(verbo: str) -> str | None:
     """Mesma perspectiva usada na realização; não infere sujeito omitido."""
     return _FLEXOES_AUTORREFERENCIA.get(str(verbo or '').casefold())
+
+
+def separar_vocativo_inicial_laylay(texto: str) -> tuple[str, str]:
+    """Separa o destinatário explícito da oração que vem depois da vírgula."""
+    fala = str(texto or "").strip()
+    chamado = _VOCATIVO_INICIAL_COM_VIRGULA.match(fala)
+    if chamado is None:
+        return "", fala
+    return chamado[0].rstrip(), fala[chamado.end():]
 
 
 def remover_vocativo_laylay(texto: str) -> str:

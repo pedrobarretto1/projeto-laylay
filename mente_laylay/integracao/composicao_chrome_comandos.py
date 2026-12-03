@@ -61,6 +61,7 @@ class ComposicaoChromeComandosLaylayRuntime:
             "broadcast_command": self.broadcast_command,
             "enviar_chrome_confirmado": solicitacoes.enviar_confirmado,
             "executar_chrome_confirmado": solicitacoes.executar_confirmado,
+            "executar_acao_pagina": getattr(solicitacoes, "executar_acao_pagina", None),
             "solicitar_aba_ativa": solicitacoes.solicitar_aba_ativa,
             "ultimo_resultado_chrome": lambda: dict(
                 solicitacoes.ultimo_resultado_comando,

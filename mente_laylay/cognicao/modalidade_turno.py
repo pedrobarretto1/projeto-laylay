@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 from mente_laylay.memoria_mental.aprendizado_rotina_musica import (
     classificar_confirmacao_local,
 )
+from mente_laylay.cognicao.identidade_conversacional import separar_vocativo_inicial_laylay
 from mente_laylay.cognicao.referencias_linguagem import (
     texto_pede_aba_anterior,
     moldura_narrativa_inicial,
@@ -826,8 +827,12 @@ def _classificar_modalidade_base(
     # proteções P0. A gramática de domínio só fornece o alvo implícito (a
     # própria ponte), nunca uma segunda política de autorização.
     from mente_laylay.cognicao.gramatica_corpo import analisar_pedido_corporal
+    from mente_laylay.cognicao.comandos_pagina import detectar_comando_pagina
+    from mente_laylay.cognicao.comandos_apresentacao import detectar_comando_apresentacao
     pedido_corporal = analisar_pedido_corporal(t)
-    imperativo_direto = imperativo_direto or bool(pedido_corporal)
+    imperativo_direto = imperativo_direto or bool(
+        pedido_corporal or detectar_comando_pagina(bruto) or detectar_comando_apresentacao(bruto)
+    )
     comando_detectado = False
     if callable(texto_tem_comando_explicito):
         try:
@@ -2229,15 +2234,18 @@ def _classificar_modalidade_turno_composta_base(
     # O retrato estrutural precisa conservar a grafia do usuário; remover
     # acentos aqui corrompe o texto que será entregue à conversa e aos
     # especialistas. Corrigimos somente deslizes operacionais auditáveis.
+    # O vocativo indica a quem a oração se dirige e não ocupa um segmento.
+    # A entrada integral continua disponível para memória e evidência textual.
+    _, matriz = separar_vocativo_inicial_laylay(bruto)
     estrutural, _correcoes_estruturais = corrigir_erros_portugues_operacionais(
-        bruto.casefold()
+        matriz.casefold()
     )
     estrutural = re.sub(r"\s+", " ", str(estrutural or "")).strip()
 
     # Um literal integral é um só objeto mencionado. A projeção normal do
     # turno conserva identidade/texto; seus verbos internos não viram atos.
     papeis_segmentos: dict[int, str] = {}
-    segmentos_texto = [bruto] if texto_e_citacao_integral(bruto) else _segmentar_turno_misto(
+    segmentos_texto = [matriz] if texto_e_citacao_integral(matriz) else _segmentar_turno_misto(
         estrutural,
         normalizar_texto=normalizar_texto,
         papeis_segmentos=papeis_segmentos,

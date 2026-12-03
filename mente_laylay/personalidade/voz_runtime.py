@@ -691,7 +691,8 @@ class VozRuntime:
     def _aguardar_audio(self) -> bool:
         """Mesmo cancelamento e receipt para voz neural e fallback local."""
         while self.sd.get_stream().active:
-            if self.interrupt_event.is_set():
+            progresso = self._progresso_reproducao
+            if self.interrupt_event.is_set() or (progresso is not None and not progresso.pode_emitir()):
                 self.sd.stop()
                 self.log("🛑 [BARGE-IN] Fala interrompida pelo usuário!")
                 return False
@@ -1994,9 +1995,14 @@ class VozRuntime:
         if self.sf is None or self.sd is None:
             return False
         data, sr_val = self.sf.read(caminho)
+        progresso = self._progresso_reproducao
+        if progresso is not None and not progresso.pode_emitir():
+            return False
         self.ducking_volume(True)
         try:
             self.sd.play(data, sr_val, device=self._selecionar_saida_audio())
+            if progresso is not None:
+                progresso.iniciar_audio()
             self.ajustar_estado_fala_cb("audio_playing", True)
             return self._aguardar_audio()
         finally:

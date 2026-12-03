@@ -1,4 +1,3 @@
-let acaoExecutada = false;
 const LAYLAY_PAGE_EXTRACTOR_VERSION = 3;
 
 function sendMessage(message) {
@@ -714,9 +713,224 @@ function _resolveBestGoogleResult(query) {
     return ranked[0] || null;
 }
 
+let laylayFullscreenPrompt;
+let laylayVideoApresentado;
+
+function pageActionVisible(el) {
+    return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) &&
+        el.getClientRects().length > 0 && !el.closest('[inert], [aria-hidden="true"], [aria-disabled="true"]');
+}
+
+function pageActionText(texto) {
+    return String(texto || "").normalize("NFD").replace(/\p{M}/gu, "")
+        .replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+function pageActionLink(el) {
+    try {
+        const url = new URL(el.href);
+        const sensivel = /(?:^|[\W_])(?:logout|signout|sign-out|sair|delete|remove|checkout|payment|pagamento|purchase|comprar)(?:$|[\W_])/i;
+        if (url.origin === location.origin && !url.username && !url.password &&
+            !el.hasAttribute("download") && !sensivel.test(url.pathname + url.search)) {
+            return url.href;
+        }
+    } catch (_) {}
+    return "";
+}
+
+function localizarVideoDaPagina() {
+    const videos = [...document.querySelectorAll("video")].filter(
+        el => pageActionVisible(el) && el.getBoundingClientRect().width >= 100
+    );
+    const tocando = videos.filter(el => !el.paused && !el.ended);
+    return tocando.length ? tocando : videos;
+}
+
+function controlarApresentacaoVideo(request) {
+    if (request.fase === "stop") {
+        laylayVideoApresentado?.restaurar();
+        return { status: laylayVideoApresentado ? "unverified" : "success" };
+    }
+    if (request.expectedUrl !== location.href || document.visibilityState !== "visible" ||
+        !Number.isFinite(request.expiresAt) || Date.now() >= request.expiresAt) {
+        return { status: "stale_context" };
+    }
+    if (request.fase === "verify") {
+        const video = laylayVideoApresentado?.video;
+        const r = video?.getBoundingClientRect();
+        const preenche = video?.matches(":popover-open") && r &&
+            Math.abs(r.top) < 2 && Math.abs(r.left) < 2 &&
+            r.width >= window.innerWidth - 2 && r.height >= window.innerHeight - 2;
+        return { status: preenche ? "success" : "unverified" };
+    }
+    const candidatos = localizarVideoDaPagina();
+    if (request.fase !== "start" || candidatos.length !== 1 || laylayVideoApresentado) {
+        return { status: "blocked" };
+    }
+    const video = candidatos[0];
+    if (typeof video.showPopover !== "function" || video.hasAttribute("popover")) {
+        return { status: "blocked" };
+    }
+    const estilo = {
+        position: "fixed", inset: "0", margin: "0", width: "100vw", height: "100vh",
+        "max-width": "none", "max-height": "none", "box-sizing": "border-box",
+        border: "0", padding: "0", background: "black", "object-fit": "contain", transform: "none",
+    };
+    const propriedades = Object.keys(estilo).map(chave =>
+        [chave, video.style.getPropertyValue(chave), video.style.getPropertyPriority(chave)]
+    );
+    const controles = video.controls;
+    const pedirSaida = () => sendMessage({ action: "stop_page_video_presentation" });
+    const tecla = (ev) => {
+        if (ev.isTrusted && ev.key === "Escape") {
+            ev.preventDefault();
+            pedirSaida();
+        }
+    };
+    const restaurar = () => {
+        window.removeEventListener("keydown", tecla, true);
+        window.removeEventListener("pagehide", pedirSaida);
+        laylayVideoApresentado = undefined;
+        if (video.matches(":popover-open")) video.hidePopover();
+        video.removeAttribute("popover");
+        video.controls = controles;
+        for (const [chave, valor, prioridade] of propriedades) video.style.setProperty(chave, valor, prioridade);
+    };
+    try {
+        for (const [chave, valor] of Object.entries(estilo)) video.style.setProperty(chave, valor, "important");
+        video.controls = true;
+        video.setAttribute("popover", "manual");
+        video.showPopover();
+        laylayFullscreenPrompt?.remove();
+        laylayVideoApresentado = { video, restaurar };
+        window.addEventListener("keydown", tecla, true);
+        window.addEventListener("pagehide", pedirSaida, { once: true });
+        return { status: "success" };
+    } catch (_) {
+        restaurar();
+        return { status: "unverified" };
+    }
+}
+
+async function laylayPageAction(request) {
+    const op = request.payload || {};
+    const resultado = (status, dados = {}) => ({ status, ...dados });
+    if (!Number.isFinite(request.expiresAt) || Date.now() >= request.expiresAt ||
+        request.expectedUrl !== location.href || document.visibilityState !== "visible") {
+        return resultado("stale_context");
+    }
+    const visiveis = (seletor) => Array.from(document.querySelectorAll(seletor)).filter(pageActionVisible);
+    if (op.acao === "scroll") {
+        if (!["up", "down"].includes(op.direcao)) return resultado("blocked");
+        const raiz = document.scrollingElement;
+        const region = raiz?.scrollHeight > raiz.clientHeight ? raiz : visiveis("main,[role=main]").find(
+            el => el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY)
+        );
+        if (!region) return resultado("already_set");
+        const antes = region.scrollTop;
+        region.scrollBy({ top: Math.max(120, region.clientHeight * .75) * (op.direcao === "up" ? -1 : 1), behavior: "instant" });
+        return resultado(region.scrollTop === antes ? "already_set" : "success");
+    }
+    if (op.acao === "fullscreen_exit") {
+        laylayFullscreenPrompt?.remove();
+        if (!document.fullscreenElement) return resultado("already_set");
+        await document.exitFullscreen();
+        return resultado(document.fullscreenElement ? "unverified" : "success");
+    }
+    if (op.acao === "fullscreen") {
+        const candidatos = localizarVideoDaPagina();
+        if (candidatos.length !== 1) return resultado(candidatos.length ? "ambiguous" : "not_found");
+        const video = candidatos[0];
+        if (document.fullscreenElement?.contains(video)) return resultado("already_set");
+        if (!document.fullscreenEnabled) return resultado("blocked");
+        if (navigator.userActivation?.isActive) {
+            await video.requestFullscreen().catch(() => {});
+            if (document.fullscreenElement === video) return resultado("success");
+        }
+        laylayFullscreenPrompt?.remove();
+        const controle = document.createElement("button");
+        controle.type = "button";
+        controle.textContent = "Colocar vídeo em tela cheia";
+        controle.style.cssText = "position:fixed;top:16px;right:16px;z-index:2147483647;padding:10px 16px;background:#24232b;color:#fff;border:1px solid #aaa;border-radius:8px";
+        controle.addEventListener("click", async event => {
+            if (!event.isTrusted) return;
+            if (request.expectedUrl === location.href && video.isConnected && pageActionVisible(video)) {
+                try {
+                    await video.requestFullscreen();
+                } catch (_) {
+                    controle.textContent = "Use o botão de tela cheia do player";
+                    controle.disabled = true;
+                    return;
+                }
+            }
+            controle.remove();
+        });
+        document.body.append(controle);
+        laylayFullscreenPrompt = controle;
+        setTimeout(() => controle.remove(), 20000);
+        return resultado("needs_gesture");
+    }
+    if (/\b(?:login|signin|sign-in|checkout|payment|pagamento|bank|banco|wallet)\b/i.test(location.hostname + location.pathname)) {
+        return resultado("blocked");
+    }
+    if (op.acao === "search") {
+        if (typeof op.alvo !== "string" || !op.alvo.trim() || op.alvo.length > 160) return resultado("blocked");
+        const campos = visiveis('input[type="search"], form[role="search"] input[type="text"], form[role="search"] input:not([type])')
+            .filter(el => !el.disabled && !el.readOnly && el.name && el.form && el.form.method === "get" &&
+                /^(?:q|s|search|search_query|query|keyword|term|searchterm)$/i.test(el.name));
+        if (!campos.length) return resultado("not_found");
+        const destinos = new Set();
+        for (const campo of campos) {
+            const url = new URL(campo.form.action);
+            if (url.origin !== location.origin || url.username || url.password) return resultado("blocked");
+            url.searchParams.set(campo.name, op.alvo);
+            url.searchParams.sort();
+            destinos.add(url.href);
+        }
+        if (destinos.size !== 1) return resultado("ambiguous");
+        return resultado("navigate", { url: [...destinos][0] });
+    }
+    if (op.acao === "video_ordinal") {
+        if (!["www.youtube.com", "youtube.com", "m.youtube.com"].includes(location.hostname) ||
+            !Number.isInteger(op.ordem) || op.ordem < 0 || op.ordem > 4) return resultado("blocked");
+        const videos = visiveis('ytd-video-renderer a#video-title, ytd-rich-item-renderer a#video-title-link');
+        const links = [...new Set(videos.map(pageActionLink).filter(Boolean))];
+        return links[op.ordem] ? resultado("navigate", { url: links[op.ordem] }) : resultado("not_found");
+    }
+    if (op.acao !== "select" || typeof op.alvo !== "string" || !op.alvo.trim() || op.alvo.length > 160) {
+        return resultado("blocked");
+    }
+    const alvo = pageActionText(op.alvo);
+    const elementos = visiveis('a[href], [role="tablist"] [role="tab"][aria-selected], details > summary');
+    const rotulo = (el) => pageActionText(el.getAttribute("aria-label") || el.getAttribute("title") || el.innerText);
+    const exatos = elementos.filter(el => rotulo(el) === alvo);
+    const candidatos = exatos.length || alvo.length < 3 ? exatos : elementos.filter(el => rotulo(el).includes(alvo));
+    const links = [...new Set(candidatos.filter(el => el.matches("a")).map(pageActionLink))];
+    const controles = candidatos.filter(el => !el.matches("a"));
+    if (links.length + controles.length !== 1) return resultado(candidatos.length ? "ambiguous" : "not_found");
+    if (links.length) return links[0] ? resultado("navigate", { url: links[0] }) : resultado("blocked");
+    const controle = controles[0];
+    const detalhes = controle.matches("summary") ? controle.parentElement : null;
+    const antes = detalhes?.open;
+    if (!detalhes && controle.getAttribute("aria-selected") === "true") return resultado("already_set");
+    if (controle.closest("form") || controle.disabled || !controle.isConnected) return resultado("blocked");
+    controle.click();
+    await new Promise(resolve => setTimeout(resolve, 80));
+    const mudou = detalhes ? detalhes.open !== antes : controle.getAttribute("aria-selected") === "true";
+    return resultado(mudou ? "success" : "unverified", { evidence: { controlChanged: mudou } });
+}
+
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     try {
         const payload = request.payload || request;
+        if (request.action === "page_video_presentation") {
+            sendResponse(controlarApresentacaoVideo(request));
+            return;
+        }
+        if (request.action === "page_action") {
+            laylayPageAction(request).then(sendResponse, () => sendResponse({ status: "unverified" }));
+            return true;
+        }
 
         if (request.action === "GET_PAGE_CONTENT") {
             sendResponse(_laylayPageContent());
@@ -1257,34 +1471,6 @@ function _listenConsoleBridge() {
     });
   } catch (_) {}
 }
-
-function onceYouTubeResults() {
-  if (!location.pathname.startsWith("/results") || acaoExecutada) return;
-  const observer = new MutationObserver(() => {
-    if (acaoExecutada) return;
-    const a =
-      document.querySelector('ytd-video-renderer a#thumbnail[href*="/watch"]') ||
-      document.querySelector('a#video-title-link[href*="/watch"]') ||
-      document.querySelector('ytd-video-renderer a#video-title[href*="/watch"]');
-    if (a && a.href) {
-      acaoExecutada = true;
-      observer.disconnect();
-      try { a.click(); } catch (_) {} // Clique natural respeita a SPA do YouTube e evita reloads bizarros
-    }
-  });
-  observer.observe(document.documentElement, { childList: true, subtree: true });
-}
-
-function onceYouTubeWatch() {
-    // Reduzido para não interagir com o fluxo autoplay do YouTube (que causa mute/freeze bugs)
-    return;
-}
-
-if (location.hostname.includes("youtube.com")) {
-  onceYouTubeResults();
-  onceYouTubeWatch();
-}
-
 
 window.addEventListener("load", () => {
   sendMessage({ action: "title_update", title: document.title });

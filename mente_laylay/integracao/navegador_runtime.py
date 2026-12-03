@@ -64,6 +64,10 @@ class NavegadorOperacoesRuntime:
         self.ambiente = ambiente
         self._fechar_aba_nativa = fechar_aba_nativa
 
+    def atuar_na_pagina(self, operacao: dict[str, Any]) -> dict[str, Any]:
+        atuar = getattr(self.comandos, "atuar_na_pagina", None)
+        return atuar(operacao) if callable(atuar) else {"status": "offline"}
+
     def abrir_url(self, url: str, *, auto_click: bool = False, permitir_foco: bool = False) -> bool:
         return bool(self.ambiente.abrir_url(
             str(url or "").strip(),

@@ -559,7 +559,7 @@ class OrquestradorFalaRuntime:
     def anunciar_etapa(
         self, plano: Mapping[str, Any], etapa: Mapping[str, Any], *,
         vigente: Callable[[], bool],
-    ) -> None:
+    ) -> ProgressoFala | None:
         """Anuncia uma etapa admitida e espera só o início do áudio.
 
         O executor mantém autoridade, cancelamento e receipt. Falha de voz
@@ -578,9 +578,10 @@ class OrquestradorFalaRuntime:
                 self._progressos.pop(next(iter(self._progressos)))
         if not self.falar(texto, _progresso=progresso):
             progresso.concluir()
-            return
+            return progresso
         voz = self._ns()["_voz_runtime"]
         progresso.aguardar_inicio(float(getattr(voz, "tts_timeout_s", 8.0)) + 1.0)
+        return progresso
 
     def falar(
         self,

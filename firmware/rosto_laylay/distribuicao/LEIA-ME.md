@@ -4,6 +4,22 @@ Firmware da montagem atual (ESP32-C3 Super Mini, N20, OLED, VL53L0X frontal e MP
 
 ## Instalacao nova do GitHub
 
+### Atalho para o SENAI
+
+Extraia o ZIP inteiro e abra `ABRIR_LAYLAY_CORPO.cmd` na raiz. Feche qualquer
+outra Laylay e monitor serial primeiro. Na primeira vez, importe
+`corpo_wifi.json` por pendrive ou faca o pareamento com o ESP32 pela USB.
+Um pareamento novo gera uma chave nova: outras instalacoes precisam dessa
+mesma chave. O atalho oferece guardar o pareamento em
+`%LOCALAPPDATA%/Laylay/corpo/corpo_wifi.json` para futuras extracoes, somente
+se voce autorizar. Nao salve em contas compartilhadas. Para trocar a rede
+sem trocar a chave, importe o pareamento existente e use a opcao de
+configurar a rede pela USB. A rede precisa permitir comunicacao local;
+no SENAI, caso ela bloqueie a comunicacao, use uma rede local autorizada.
+
+### Preparacao manual (alternativa)
+
+
 Na raiz do projeto, com a Laylay fechada:
 
 ```powershell

@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="data:,">
+  <title>Laylay — Demonstração do TCC</title>
+  <style>
+    :root {
+      --night: #171c1b;
+      --paper: #f5f0e5;
+      --ink: #19221e;
+      --muted: #b4bcb3;
+      --deep-muted: #43524a;
+      --rule: #454e47;
+      --lime: #cdfa78;
+      --cyan: #a6e9d1;
+      --margin: clamp(1rem, 4vw, 5rem);
+      --sans: "Segoe UI", system-ui, sans-serif;
+      --mono: "Cascadia Mono", Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      color: var(--paper);
+      background: var(--night);
+      font-family: var(--sans);
+    }
+    a { color: inherit; }
+    [hidden] { display: none !important; }
+    .shell { max-width: 100rem; margin-inline: auto; padding-inline: var(--margin); }
+    header { border-bottom: 1px solid var(--rule); }
+    .bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem 2rem;
+      min-height: 5rem;
+    }
+    .brand { color: var(--lime); font-size: 1.48rem; font-weight: 780; letter-spacing: -.045em; white-space: nowrap; }
+    nav { display: flex; flex-wrap: wrap; gap: .25rem clamp(.15rem, 1vw, 1.25rem); }
+    nav a {
+      border-bottom: 2px solid transparent;
+      padding: .55rem .2rem;
+      color: var(--muted);
+      font-weight: 650;
+      font-size: clamp(.95rem, 1.27vw, 1.18rem);
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    nav a:hover, nav a[aria-current="page"] { color: var(--lime); border-color: currentColor; }
+    :focus-visible { outline: 2px solid var(--lime); outline-offset: .35rem; }
+    .skip {
+      position: fixed;
+      z-index: 1;
+      inset: .8rem auto auto .8rem;
+      background: var(--lime);
+      color: var(--ink);
+      padding: .6rem .85rem;
+      translate: 0 -200%;
+    }
+    .skip:focus { translate: 0; }
+
+    main { min-height: calc(100vh - 9rem); display: grid; align-items: center; }
+    .spread {
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+      align-items: center;
+      gap: clamp(2rem, 5vw, 6rem);
+      padding-block: clamp(2.1rem, 6.2vh, 6.2rem);
+      animation: reveal 380ms ease-out both;
+    }
+    h1, h2, p, figure { margin: 0; }
+    h1 {
+      font-size: clamp(3rem, 6.15vw, 6.25rem);
+      line-height: .99;
+      font-weight: 760;
+      letter-spacing: -.068em;
+      text-wrap: balance;
+    }
+    .hero h1 { font-size: clamp(3.35rem, 7.25vw, 7.85rem); }
+    h1 strong { color: var(--lime); font-weight: inherit; }
+    .overline, .caption, .prompt-label, footer {
+      font-family: var(--mono);
+      font-size: .91rem;
+      font-weight: 680;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+    }
+    .overline { display: block; color: var(--cyan); margin-bottom: 1.55rem; }
+    .lead {
+      margin-top: 1.55rem;
+      max-width: 31ch;
+      color: var(--muted);
+      font-size: clamp(1.23rem, 2.22vw, 2rem);
+      line-height: 1.31;
+      text-wrap: pretty;
+    }
+    .prompt {
+      margin-top: clamp(1.6rem, 3.7vh, 2.5rem);
+      padding: .1rem 0 .12rem .95rem;
+      border-left: 3px solid var(--lime);
+    }
+    .prompt-label { color: var(--cyan); display: block; margin-bottom: .38rem; }
+    .prompt p { color: var(--paper); font-size: clamp(1.04rem, 1.65vw, 1.48rem); line-height: 1.35; }
+    .start {
+      display: inline-flex;
+      align-items: center;
+      gap: .8rem;
+      margin-top: 2rem;
+      padding: .8rem 1.1rem;
+      background: var(--lime);
+      color: var(--ink);
+      text-decoration: none;
+      font-size: clamp(1.05rem, 1.53vw, 1.28rem);
+      font-weight: 750;
+    }
+    .start:hover { background: var(--cyan); }
+
+    .plate {
+      padding: clamp(1.55rem, 3.25vw, 3.3rem);
+      color: var(--ink);
+      background: var(--paper);
+      border-top: .45rem solid var(--lime);
+    }
+    .plate h2 { font-size: clamp(1.3rem, 2.21vw, 2.12rem); letter-spacing: -.047em; line-height: 1.03; }
+    .features { margin: .75rem 0 0; }
+    .features > div { padding-block: clamp(.82rem, 1.67vh, 1.4rem); border-top: 1px solid #aab2a6; }
+    .features > div:first-child { border-top: 0; }
+    .features > div:last-child { padding-bottom: 0; }
+    dt { font-weight: 760; font-size: clamp(1.22rem, 2.09vw, 1.95rem); line-height: 1.08; letter-spacing: -.035em; }
+    dd { color: var(--deep-muted); font-size: clamp(1.02rem, 1.41vw, 1.35rem); line-height: 1.32; margin: .42rem 0 0; }
+    .flow { padding: 0; list-style: none; display: grid; gap: 0; margin: .95rem 0 0; }
+    .flow li {
+      display: grid;
+      grid-template-columns: 1.45rem 1fr;
+      gap: .65rem;
+      align-items: baseline;
+      border-top: 1px solid #aab2a6;
+      padding-block: .9rem;
+      font-size: clamp(1.02rem, 1.41vw, 1.35rem);
+      color: var(--deep-muted);
+    }
+    .flow li::before { content: "↳"; color: #315f48; font-weight: 800; }
+    .flow li:last-child { padding-bottom: 0; }
+    .flow strong { display: block; font-size: clamp(1.26rem, 2.1vw, 1.9rem); color: var(--ink); line-height: 1.15; }
+    .exemplo-rolagem {
+      grid-column: 1 / -1;
+      display: grid;
+      gap: .75rem;
+      padding: 1.35rem 0 1.75rem;
+      border-top: 2px solid var(--lime);
+    }
+    .exemplo-rolagem h2 { font-size: clamp(1.65rem, 3.4vw, 3rem); letter-spacing: -.045em; }
+    .exemplo-rolagem p { max-width: 52ch; color: var(--muted); font-size: clamp(1.13rem, 1.62vw, 1.5rem); }
+
+    .instrument {
+      position: relative;
+      display: grid;
+      place-items: center;
+      gap: 1.2rem;
+      min-height: clamp(16.9rem, 49vh, 30rem);
+      padding: clamp(1.15rem, 3vw, 2rem);
+      border: 1px solid #718072;
+      overflow: hidden;
+      color: var(--cyan);
+      background: #212b24;
+      background-image: linear-gradient(#39483d 1px, transparent 1px), linear-gradient(90deg, #39483d 1px, transparent 1px);
+      background-size: 1.7rem 1.7rem;
+      background-position: center;
+    }
+    .instrument::before, .instrument::after {
+      content: "";
+      position: absolute;
+      width: 2.1rem;
+      height: 2.1rem;
+      pointer-events: none;
+    }
+    .instrument::before { top: .75rem; left: .75rem; border-top: 2px solid var(--lime); border-left: 2px solid var(--lime); }
+    .instrument::after { bottom: .75rem; right: .75rem; border-bottom: 2px solid var(--lime); border-right: 2px solid var(--lime); }
+    .instrument .caption { align-self: end; justify-self: start; background: #212b24; padding: .25rem .35rem; }
+    .screen {
+      width: min(30rem, 87%);
+      aspect-ratio: 1.55;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 16%;
+      padding: 6%;
+      margin-top: 1rem;
+      background: #101915;
+      border: clamp(.55rem, 1vw, .92rem) solid #101915;
+      outline: 1px solid #829385;
+      box-shadow: inset 0 0 0 1px #53675a, inset 0 0 3.5rem #1d3026, .8rem 1.2rem 0 #171c1b;
+      border-radius: 10%;
+    }
+    .eye {
+      width: 19%;
+      height: 53%;
+      border-radius: 32% 32% 25% 25%;
+      background: var(--lime);
+      box-shadow: 0 0 1.8rem #96d74f55;
+      animation: blink 7.5s infinite;
+    }
+
+    footer { color: var(--muted); border-top: 1px solid var(--rule); }
+    .footer-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      min-height: 4rem;
+      padding-block: .8rem;
+    }
+    .keyset { display: flex; gap: .8rem; }
+    .keyset button {
+      color: var(--paper);
+      padding: .25rem .55rem;
+      font: inherit;
+      line-height: 1.2;
+      border: 1px solid #677367;
+      background: transparent;
+      cursor: pointer;
+    }
+    .keyset button:hover { color: var(--lime); border-color: currentColor; }
+    .keyset button:disabled { opacity: .35; cursor: default; }
+    @keyframes reveal { from { opacity: 0; translate: 0 .4rem; } to { opacity: 1; translate: 0; } }
+    @keyframes blink { 0%, 46%, 52%, 100% { transform: scaleY(1); } 49% { transform: scaleY(.14); } }
+
+    @media (max-width: 860px) {
+      .bar { flex-direction: column; align-items: flex-start; gap: .35rem; padding-block: .85rem; }
+      nav a { padding-inline: .3rem; }
+      main { min-height: 0; }
+      .spread { grid-template-columns: 1fr; }
+      .instrument { min-height: 15rem; }
+      .screen { max-width: 23rem; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#conteudo">Pular para o conteúdo</a>
+  <header>
+    <div class="shell bar">
+      <div class="brand">Laylay / TCC</div>
+      <nav aria-label="Seções da apresentação">
+        <a href="?secao=inicio" data-secao="inicio" aria-current="page">Início</a>
+        <a href="?secao=navegador" data-secao="navegador">Navegador</a>
+        <a href="?secao=computador" data-secao="computador">Computador</a>
+        <a href="?secao=corpo" data-secao="corpo">Corpo físico</a>
+        <a href="?secao=como-funciona" data-secao="como-funciona">Como funciona</a>
+        <a href="?secao=encerramento" data-secao="encerramento">Encerramento</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="shell" id="conteudo" tabindex="-1">
+    <article class="spread hero">
+      <div>
+        <p class="overline">Demonstração de TCC</p>
+        <h1>Oi, eu sou a <strong>Laylay.</strong></h1>
+        <p class="lead">Sou a assistente pessoal do Pedro. Posso agir no computador e perceber o que acontece ao redor do meu corpo físico.</p>
+        <a class="start" href="?secao=navegador">Ver demonstração <span aria-hidden="true">↗</span></a>
+      </div>
+      <figure class="instrument">
+        <div class="screen" role="img" aria-label="Esquema do rosto OLED da Laylay, com dois olhos luminosos">
+          <span class="eye" aria-hidden="true"></span><span class="eye" aria-hidden="true"></span>
+        </div>
+        <figcaption class="caption">Rosto OLED · Representação</figcaption>
+      </figure>
+    </article>
+  </main>
+
+  <footer>
+    <div class="shell footer-inner">
+      <span>Laylay · Demonstração ao vivo</span>
+      <div class="keyset" aria-label="Sequência da apresentação">
+        <button type="button" id="anterior" aria-label="Seção anterior" disabled>←</button>
+        <button type="button" id="proxima" aria-label="Próxima seção">→</button>
+      </div>
+    </div>
+  </footer>
+
+  <template id="navegador">
+    <article class="spread">
+      <div>
+        <p class="overline">Navegador</p>
+        <h1>Eu navego com <strong>você.</strong></h1>
+        <p class="lead">Abro páginas, faço buscas, rolo o conteúdo e seleciono links pelo nome.</p>
+        <div class="prompt">
+          <span class="prompt-label">Experimente ao vivo</span>
+          <p>“Laylay, clica no link Como funciona.”</p>
+        </div>
+      </div>
+      <div class="plate">
+        <h2>Da fala à mudança na tela</h2>
+        <dl class="features">
+          <div><dt>Busca no site</dt><dd>Posso usar campos de busca compatíveis na aba ativa.</dd></div>
+          <div><dt>Navegação por nome</dt><dd>Uso o rótulo do link para identificar o destino pedido.</dd></div>
+          <div><dt>Confirmação da ação</dt><dd>Uso o retorno do navegador para relatar o que aconteceu.</dd></div>
+        </dl>
+      </div>
+      <section class="exemplo-rolagem" aria-labelledby="rolagem">
+        <h2 id="rolagem">Rolagem ao vivo</h2>
+        <p>Peça “rola a página pra baixo”. A mudança aparece na posição da página projetada.</p>
+      </section>
+    </article>
+  </template>
+
+  <template id="computador">
+    <article class="spread">
+      <div>
+        <p class="overline">Computador</p>
+        <h1>Eu preparo o <strong>ambiente.</strong></h1>
+        <p class="lead">Encontro materiais do projeto, organizo janelas e consulto o estado atual do computador.</p>
+        <div class="prompt">
+          <span class="prompt-label">Experimente ao vivo</span>
+          <p>“Quais programas estão usando mais RAM agora?”</p>
+        </div>
+      </div>
+      <div class="plate">
+        <h2>Tarefas do computador</h2>
+        <dl class="features">
+          <div><dt>Encontrar arquivos</dt><dd>Localizo materiais nas pastas e posso abrir um resultado escolhido.</dd></div>
+          <div><dt>Organizar janelas</dt><dd>Posiciono os aplicativos usados na demonstração lado a lado.</dd></div>
+          <div><dt>Consultar a memória</dt><dd>Leio o consumo de RAM dos processos no momento do pedido.</dd></div>
+        </dl>
+      </div>
+    </article>
+  </template>
+
+  <template id="corpo">
+    <article class="spread">
+      <div>
+        <p class="overline">Corpo físico</p>
+        <h1>Eu percebo e <strong>reajo.</strong></h1>
+        <p class="lead">A leitura dos sensores ajuda a Laylay a responder ao ambiente da bancada.</p>
+        <div class="prompt">
+          <span class="prompt-label">Experimente ao vivo</span>
+          <p>Posicione um objeto diante do sensor e observe a reação.</p>
+        </div>
+      </div>
+      <div class="plate">
+        <h2>O que o corpo faz</h2>
+        <dl class="features">
+          <div><dt>Distância e movimento</dt><dd>Os sensores fornecem leituras de proximidade, inclinação e rotação.</dd></div>
+          <div><dt>Expressão no OLED</dt><dd>O rosto mostra reações a eventos detectados.</dd></div>
+          <div><dt>Movimento autorizado</dt><dd>Os comandos de movimento passam por proteções e podem ser interrompidos.</dd></div>
+        </dl>
+      </div>
+    </article>
+  </template>
+
+  <template id="como-funciona">
+    <article class="spread">
+      <div>
+        <p class="overline">Como funciona</p>
+        <h1>Do pedido ao <strong>resultado.</strong></h1>
+        <p class="lead">Quando uma habilidade está indisponível, eu explico a situação e posso continuar com outra demonstração.</p>
+      </div>
+      <div class="plate">
+        <h2>O caminho de um comando</h2>
+        <ol class="flow">
+          <li><div><strong>Entender</strong> Identifico o pedido e o alvo.</div></li>
+          <li><div><strong>Agir</strong> Uso a habilidade apropriada para executar a ação.</div></li>
+          <li><div><strong>Verificar</strong> Confiro o retorno e digo o que consegui observar.</div></li>
+        </ol>
+      </div>
+    </article>
+  </template>
+
+  <template id="encerramento">
+    <article class="spread">
+      <div>
+        <p class="overline">Encerramento</p>
+        <h1>Obrigada por <strong>acompanhar.</strong></h1>
+        <p class="lead">A banca pode escolher qual habilidade quer ver de novo ou fazer uma pergunta sobre o projeto.</p>
+      </div>
+      <div class="plate">
+        <h2>O que vimos</h2>
+        <dl class="features">
+          <div><dt>Navegação</dt><dd>Ações que aparecem na aba do navegador.</dd></div>
+          <div><dt>Computador</dt><dd>Organização de janelas, arquivos locais e dados do sistema.</dd></div>
+          <div><dt>Corpo físico</dt><dd>Percepção e reação na bancada.</dd></div>
+        </dl>
+      </div>
+    </article>
+  </template>
+
+  <script>
+    const links = Array.from(document.querySelectorAll("nav a[data-secao]"));
+    const requested = new URLSearchParams(location.search).get("secao");
+    const requestedIndex = links.findIndex(link => link.dataset.secao === requested);
+    const activeIndex = Math.max(0, requestedIndex);
+    const active = links[activeIndex];
+    const template = document.getElementById(active.dataset.secao);
+    if (template instanceof HTMLTemplateElement) {
+      document.querySelector("main").replaceChildren(template.content.cloneNode(true));
+    }
+    document.title = active.textContent + " | Laylay · Demonstração do TCC";
+    links.forEach(link => link.removeAttribute("aria-current"));
+    active.setAttribute("aria-current", "page");
+
+    const previous = document.getElementById("anterior");
+    const next = document.getElementById("proxima");
+    previous.disabled = activeIndex === 0;
+    next.disabled = activeIndex === links.length - 1;
+    function advance(increment) {
+      const destination = links[activeIndex + increment];
+      if (destination) location.assign(destination.href);
+    }
+    previous.addEventListener("click", () => advance(-1));
+    next.addEventListener("click", () => advance(1));
+    document.addEventListener("keydown", event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        advance(event.key === "ArrowLeft" ? -1 : 1);
+      }
+    });
+  </script>
+</body>
+</html>

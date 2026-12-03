@@ -239,6 +239,10 @@ class RegistroNavegadorOperacoes:
     def clicar(self, seletor: str) -> bool:
         return bool(self.servico.clicar(seletor))
 
+    def atuar_na_pagina(self, operacao: dict[str, Any]) -> dict[str, Any]:
+        atuar = getattr(self.servico, "atuar_na_pagina", None)
+        return atuar(operacao) if callable(atuar) else {"status": "offline"}
+
     def digitar(self, seletor: str, texto: str) -> bool:
         return bool(self.servico.digitar(seletor, texto))
 

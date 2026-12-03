@@ -78,13 +78,13 @@ class ChromeSolicitacoesRuntime:
             self._registrar_erro("consulta_conexao", erro)
             return False
 
-    def _enviar_no_loop(self, mensagem: Dict[str, Any]) -> bool:
+    def _enviar_no_loop(self, mensagem: Dict[str, Any], destinatario: Any = None) -> bool:
         loop = self._obter_loop()
         if loop is None:
             return False
         try:
             asyncio.run_coroutine_threadsafe(
-                self._transmitir(json.dumps(mensagem)),
+                (destinatario.send if destinatario is not None else self._transmitir)(json.dumps(mensagem)),
                 loop,
             )
             return True
@@ -110,8 +110,26 @@ class ChromeSolicitacoesRuntime:
 
     def executar_confirmado(self, mensagem: Dict[str, Any], timeout_s: float = 3.0) -> bool:
         """Aguarda a extensão devolver o resultado real de um comando de página."""
+        resultado = self._aguardar_resultado_comando(mensagem, timeout_s)
+        self.ultimo_resultado_comando = resultado
+        return resultado.get("ok") is True
+
+    def executar_acao_pagina(self, operacao: dict[str, Any]) -> dict[str, Any]:
+        extensoes = list(self._obter_extensoes())
+        if len(extensoes) != 1:
+            return {"status": "multiple_browsers" if extensoes else "offline"}
+        return self._aguardar_resultado_comando(
+            {"action": "page_action", "payload": operacao,
+             "expiresAt": int(time.time() * 1000) + 5000},
+            6.0,
+            destinatario=extensoes[0],
+        )
+
+    def _aguardar_resultado_comando(
+        self, mensagem: Dict[str, Any], timeout_s: float, *, destinatario: Any = None,
+    ) -> dict[str, Any]:
         if not self.conectado():
-            return False
+            return {}
         request_id = str(mensagem.get("requestId") or self._novo_request_id())
         evento = threading.Event()
         entrada = {"event": evento, "result": None}
@@ -119,16 +137,23 @@ class ChromeSolicitacoesRuntime:
             self.pendencias_comandos[request_id] = entrada
         payload = dict(mensagem)
         payload["requestId"] = request_id
-        if not self._enviar_no_loop(payload):
+        enviado = (
+            self._enviar_no_loop(payload) if destinatario is None
+            else self._enviar_no_loop(payload, destinatario)
+        )
+        if not enviado:
             with self.pendencias_lock:
                 self.pendencias_comandos.pop(request_id, None)
-            return False
+            return {}
         respondeu = evento.wait(max(0.1, float(timeout_s)))
         with self.pendencias_lock:
             final = self.pendencias_comandos.pop(request_id, None) or entrada
         resultado = final.get("result")
-        self.ultimo_resultado_comando = dict(resultado) if isinstance(resultado, dict) else {}
-        return bool(respondeu and isinstance(resultado, dict) and resultado.get("ok") is True)
+        if not respondeu or not isinstance(resultado, dict):
+            return {}
+        if destinatario is not None and resultado.get("action") != mensagem.get("action"):
+            return {}
+        return dict(resultado)
 
     def solicitar_lista_abas(self, timeout_s: float = 6.0) -> list[Any]:
         if not self.conectado():

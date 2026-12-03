@@ -31,6 +31,10 @@ A instalacao generica inicia sem passeio por seguranca. Para o corpo fisico
 atual, siga o [guia de instalacao do corpo](firmware/rosto_laylay/distribuicao/LEIA-ME.md).
 O pacote inclui o firmware app0 validado, manifesto com flags exatos e um
 modo explicito `-Corpo -Explorar` para preparar a configuracao local.
+Para o SENAI ou outra copia baixada, execute **ABRIR_LAYLAY_CORPO.cmd** na
+raiz. Ele usa Python 3.14, prepara o perfil correto, pede autorizacao para
+explorar e orienta o pareamento inicial. A opcao de guardar o pareamento no
+perfil local do Windows evita refazer a configuracao ao baixar outro ZIP.
 O pareamento e as senhas continuam privados. Nao habilite movimento em
 uma montagem diferente ou perto de bordas.
 

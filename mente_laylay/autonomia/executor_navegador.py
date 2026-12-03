@@ -15,6 +15,7 @@ from mente_laylay.autonomia.executor_comum import (
     relatar_falha_ctx,
 )
 from mente_laylay.cognicao.refinamento_pesquisa import refinar_consulta_web
+from mente_laylay.cognicao.comandos_pagina import detectar_comando_pagina
 from mente_laylay.personalidade.falas_variadas import escolher as escolher_fala_variada
 
 
@@ -26,6 +27,7 @@ INTENCOES_NAVEGADOR = frozenset({
     "SWITCH_PREVIOUS_TAB",
     "SITE_ENTER",
     "SEARCH",
+    "BROWSER_PAGE_ACTION",
 })
 
 
@@ -965,6 +967,54 @@ def _executar_search(
     return ResultadoDespacho.concluido(ok)
 
 
+def _executar_acao_pagina(
+    params: Dict[str, Any], texto_original: str, ctx: Dict[str, Any],
+    deps: DependenciasExecutorNavegador,
+) -> ResultadoDespacho:
+    pedido = detectar_comando_pagina(texto_original)
+    operar = getattr(_get(ctx, "_registro_navegador_operacoes_runtime"), "atuar_na_pagina", None)
+    if pedido is None or any(params.get(k) != v for k, v in pedido["params"].items()):
+        resultado = {"status": "target_unbound"}
+    else:
+        resultado = operar(pedido["params"]) if callable(operar) else {"status": "offline"}
+    status = str(resultado.get("status") or "")
+    confirmado = resultado.get("ok") is True and status in {"success", "already_set"}
+    deps.marcar_resultado(
+        "acao_pagina_confirmada" if confirmado else "falha_execucao",
+        executou=confirmado and status == "success", confirmado=confirmado,
+        alvo_resolvido=str(params.get("alvo") or "aba ativa"),
+        detalhe=status or "sem_confirmacao",
+    )
+    falas = {
+        "offline": "A extensão do Chrome está desconectada.",
+        "multiple_browsers": "Tem mais de um Chrome conectado. Deixe só o que você quer controlar.",
+        "game_mode": "O controle da página está suspenso no modo jogo.",
+        "stale_context": "A aba mudou antes da ação. Pode me pedir de novo na aba certa.",
+        "wrong_site": "Abra o YouTube na aba ativa para eu fazer isso.",
+        "ambiguous": "Encontrei mais de um alvo. Me diga o título ou rótulo completo.",
+        "not_found": "Não encontrei esse controle na página atual.",
+        "blocked": "Esse controle não está disponível para automação nessa página.",
+        "needs_gesture": "O Chrome precisa de um clique seu. Use o botão de tela cheia que deixei na página.",
+    }
+    confirmacoes = {
+        "home": "Voltei para a página inicial do site.",
+        "back": "Voltei para a página anterior.",
+        "scroll": "Rolei a página.",
+        "search": "Fiz a busca neste site.",
+        "select": "Selecionei o item que você pediu.",
+        "video_ordinal": "Abri o vídeo que você pediu.",
+        "fullscreen": "O vídeo está em tela cheia.",
+        "fullscreen_exit": "O vídeo saiu da tela cheia.",
+    }
+    if confirmado:
+        fala = ("A página já está no limite da rolagem." if params.get("acao") == "scroll" and status == "already_set"
+                else confirmacoes[params["acao"]])
+    else:
+        fala = falas.get(status, "O Chrome não confirmou a mudança na página.")
+    _falar(ctx, fala)
+    return ResultadoDespacho.concluido(confirmado)
+
+
 def executar_intencao_navegador(
     intent: str,
     params: Dict[str, Any],
@@ -978,6 +1028,8 @@ def executar_intencao_navegador(
     intent = str(intent or "").upper().strip()
     if intent not in INTENCOES_NAVEGADOR:
         return ResultadoDespacho.nao_tratado()
+    if intent == "BROWSER_PAGE_ACTION":
+        return _executar_acao_pagina(params, texto_original, ctx, deps)
     if intent == "OPEN_URL":
         return _executar_open_url(params, ctx, deps)
     if intent == "CLOSE_IDLE_TABS":

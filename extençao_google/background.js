@@ -705,8 +705,299 @@ async function confirmYouTubeNavigation(cmd, tab, error = "", evidence = {}) {
   }, readyTab);
 }
 
+function mesmaPaginaAposNormalizacao(anterior, atual) {
+  const origem = new URL(anterior);
+  const destino = new URL(atual);
+  const chaveDeRastreamento = (chave) => /^utm_/i.test(chave) ||
+    ["fbclid", "gclid"].includes(chave) ||
+    (origem.hostname === "www.youtube.com" && chave === "pp");
+  for (const url of [origem, destino]) {
+    for (const chave of [...url.searchParams.keys()]) {
+      if (chaveDeRastreamento(chave)) url.searchParams.delete(chave);
+    }
+    url.searchParams.sort();
+  }
+  return origem.href === destino.href;
+}
+
+const navegacoesPaginaAtivas = new Set();
+const apresentacoesVideo = new Map();
+const apresentacoesCarregadas = chrome.storage.session.get("apresentacoesVideo").then(({ apresentacoesVideo: registros }) => {
+  for (const [janelaId, sessao] of registros || []) apresentacoesVideo.set(janelaId, sessao);
+});
+
+function salvarApresentacoesVideo() {
+  return chrome.storage.session.set({ apresentacoesVideo: [...apresentacoesVideo] });
+}
+
+async function encerrarApresentacaoVideo(janelaId, abaEsperada) {
+  await apresentacoesCarregadas;
+  const sessao = apresentacoesVideo.get(janelaId);
+  if (!sessao || (abaEsperada !== undefined && sessao.tabId !== abaEsperada)) return false;
+  apresentacoesVideo.delete(janelaId);
+  await salvarApresentacoesVideo();
+  const aba = await tabById(sessao.tabId);
+  const resultado = aba
+    ? await sendToTab(sessao.tabId, { action: "page_video_presentation", fase: "stop" })
+    : {};
+  const atual = await chrome.windows.get(janelaId).catch(() => null);
+  if (sessao.estadoAnterior !== "fullscreen" && atual?.state === "fullscreen") {
+    await chrome.windows.update(janelaId, { state: sessao.estadoAnterior });
+  }
+  const final = await chrome.windows.get(janelaId).catch(() => null);
+  return (!aba || resultado.response?.status === "success") &&
+    (!final || final.state !== "fullscreen" || sessao.estadoAnterior === "fullscreen");
+}
+
+async function apresentarVideoNaJanela(tab, cmd) {
+  const janela = await chrome.windows.get(tab.windowId);
+  const ativa = await activeTab();
+  if (!janela.focused || ativa?.id !== tab.id || ativa.url !== tab.url || ativa.pendingUrl ||
+      apresentacoesVideo.has(janela.id) || Date.now() >= cmd.expiresAt) return null;
+  const enviar = (fase) => sendToTab(tab.id, {
+    action: "page_video_presentation", fase, expectedUrl: tab.url, expiresAt: cmd.expiresAt,
+  });
+  apresentacoesVideo.set(janela.id, { tabId: tab.id, estadoAnterior: janela.state });
+  let confirmado = false;
+  try {
+    await salvarApresentacoesVideo();
+    const preparado = await enviar("start");
+    if (preparado.response?.status !== "success" || !apresentacoesVideo.has(janela.id)) return null;
+    const atual = janela.state === "fullscreen" ? janela :
+      await chrome.windows.update(janela.id, { state: "fullscreen" });
+    if (atual?.state !== "fullscreen") return null;
+    while (Date.now() < cmd.expiresAt && apresentacoesVideo.has(janela.id)) {
+      const verificacao = await enviar("verify");
+      if (verificacao.response?.status === "success" &&
+          (await chrome.windows.get(janela.id)).state === "fullscreen" &&
+          apresentacoesVideo.has(janela.id)) {
+        confirmado = true;
+        return { presentation: "chrome_window" };
+      }
+      await new Promise(resolve => setTimeout(resolve, 90));
+    }
+    return null;
+  } finally {
+    if (!confirmado) await encerrarApresentacaoVideo(janela.id, tab.id);
+  }
+}
+
+async function navegarPaginaConfirmado(tab, destino, prazo) {
+  if (navegacoesPaginaAtivas.has(tab.id)) return null;
+  navegacoesPaginaAtivas.add(tab.id);
+  const origem = new URL(tab.url).origin;
+  const alvo = (ev) => ev.tabId === tab.id && ev.frameId === 0;
+  let iniciou = false;
+  let interrompida = false;
+  let documento = null;
+  let urlConfirmavel = "";
+  let redirecionada = false;
+  const antes = (ev) => {
+    if (!alvo(ev)) return;
+    if (iniciou || (destino && ev.url !== destino)) interrompida = true;
+    iniciou = true;
+  };
+  const commit = (ev) => {
+    if (!alvo(ev)) return;
+    const qualificadores = ev.transitionQualifiers || [];
+    const mantemOrigem = new URL(ev.url).origin === origem;
+    const redirect = mantemOrigem && qualificadores.includes("server_redirect");
+    const valida = destino ? ev.url === destino || redirect :
+      qualificadores.includes("forward_back") && ev.url !== tab.url;
+    if (!iniciou || documento || !valida) {
+      interrompida = true;
+      return;
+    }
+    documento = ev.documentId;
+    urlConfirmavel = ev.url;
+    redirecionada = Boolean(destino && ev.url !== destino);
+  };
+  const historico = (ev) => {
+    if (!alvo(ev) || documento !== ev.documentId || !urlConfirmavel) return;
+    if (mesmaPaginaAposNormalizacao(urlConfirmavel, ev.url)) {
+      urlConfirmavel = ev.url;
+    } else {
+      interrompida = true;
+    }
+  };
+  const falha = (ev) => {
+    if (alvo(ev)) interrompida = true;
+  };
+  const listeners = [
+    [chrome.webNavigation.onBeforeNavigate, antes],
+    [chrome.webNavigation.onCommitted, commit],
+    [chrome.webNavigation.onHistoryStateUpdated, historico],
+    [chrome.webNavigation.onErrorOccurred, falha],
+  ];
+  try {
+    for (const [evento, listener] of listeners) evento.addListener(listener);
+    if (destino) await chrome.tabs.update(tab.id, { url: destino });
+    else await chrome.tabs.goBack(tab.id);
+    while (!interrompida && Date.now() < prazo) {
+      const atual = await chrome.tabs.get(tab.id);
+      const destinoComFragmento = destino && new URL(destino).hash &&
+        destino.split("#")[0] === tab.url.split("#")[0];
+      if (!interrompida && atual.status === "complete" && !atual.pendingUrl &&
+          (urlConfirmavel === atual.url || (destinoComFragmento && atual.url === destino))) {
+        return { navigation: true, redirected: redirecionada };
+      }
+      await new Promise(resolve => setTimeout(resolve, 80));
+    }
+    return null;
+  } finally {
+    for (const [evento, listener] of listeners) evento.removeListener(listener);
+    navegacoesPaginaAtivas.delete(tab.id);
+  }
+}
+
+async function handlePageAction(cmd) {
+  const op = cmd.payload || {};
+  const valido = () => Number.isFinite(cmd.expiresAt) && Date.now() < cmd.expiresAt;
+  const tab = await activeTab();
+  const reply = (status, evidence = null) => sendCommandResult(
+    cmd, ["success", "already_set"].includes(status), { status, evidence }, tab
+  );
+  if (op.acao === "apresentacao_tcc" && op.secao === "inicio") {
+    const inicio = "http://127.0.0.1:8878/";
+    if (!valido() || !tab?.id || tab.pendingUrl) {
+      reply("stale_context");
+      return;
+    }
+    try {
+      const aberta = tab.url === inicio ? tab : await chrome.tabs.create({
+        url: inicio, windowId: tab.windowId, active: true,
+      });
+      const pronta = aberta.status === "complete" ? aberta :
+        await waitForTabComplete(aberta.id, Math.max(1, cmd.expiresAt - Date.now()));
+      const ativa = await activeTab();
+      if (valido() && pronta?.url === inicio && ativa?.id === pronta.id && !ativa.pendingUrl) {
+        sendCommandResult(cmd, true, { status: "success", evidence: { navigation: true } }, ativa);
+        return;
+      }
+    } catch (_) {
+      // O recibo negativo é suficiente. Outra aba não é aberta como fallback.
+    }
+    reply("unverified");
+    return;
+  }
+  if (!valido() || !tab?.id || !/^https?:\/\//i.test(tab.url || "") || tab.pendingUrl) {
+    reply("stale_context");
+    return;
+  }
+  const atual = new URL(tab.url);
+  if (op.acao === "apresentacao_tcc") {
+    const secoes = ["navegador", "computador", "corpo", "como-funciona", "encerramento"];
+    const base = "http://127.0.0.1:8878/";
+    const enderecos = new Set([base, ...secoes.map(secao => base + "?secao=" + secao)]);
+    if (op.abaId !== tab.id || op.urlAtual !== tab.url || !enderecos.has(tab.url)) {
+      reply("stale_context");
+      return;
+    }
+    if (op.secao === "rolar") {
+      if (tab.url !== base + "?secao=navegador") {
+        reply("stale_context");
+        return;
+      }
+      const rolou = await sendToTab(tab.id, {
+        ...cmd, expectedUrl: tab.url, payload: { acao: "scroll", direcao: "down" },
+      });
+      reply(rolou.response?.status || "unverified", rolou.response?.evidence);
+      return;
+    }
+    if (!secoes.includes(op.secao)) {
+      reply("blocked");
+      return;
+    }
+    const destino = base + "?secao=" + op.secao;
+    if (destino === tab.url) {
+      reply("already_set", { navigation: true });
+      return;
+    }
+    try {
+      const evidencia = await navegarPaginaConfirmado(tab, destino, Math.min(cmd.expiresAt, Date.now() + 3200));
+      reply(evidencia ? "success" : "unverified", evidencia);
+    } catch (_) {
+      reply("unverified");
+    }
+    return;
+  }
+  const youtube = ["www.youtube.com", "youtube.com", "m.youtube.com"].includes(atual.hostname);
+  if ((op.site === "youtube" || op.acao === "video_ordinal") && !youtube) {
+    reply("wrong_site");
+    return;
+  }
+  try {
+    await apresentacoesCarregadas;
+    const apresentacao = apresentacoesVideo.get(tab.windowId);
+    if (op.acao === "fullscreen_exit" && apresentacao?.tabId === tab.id) {
+      reply(await encerrarApresentacaoVideo(tab.windowId, tab.id) ? "success" : "unverified");
+      return;
+    }
+    if (op.acao === "fullscreen" && apresentacao?.tabId === tab.id) {
+      const resposta = await sendToTab(tab.id, {
+        action: "page_video_presentation", fase: "verify", expectedUrl: tab.url, expiresAt: cmd.expiresAt,
+      });
+      if (resposta.response?.status === "success" &&
+          (await chrome.windows.get(tab.windowId)).state === "fullscreen") {
+        reply("already_set", { presentation: "chrome_window" });
+        return;
+      }
+      await encerrarApresentacaoVideo(tab.windowId, tab.id);
+    }
+    let destino = "";
+    if (op.acao === "home") {
+      destino = atual.origin + "/";
+    } else if (op.acao === "search" && youtube && typeof op.alvo === "string" && op.alvo.trim() && op.alvo.length <= 160) {
+      destino = atual.origin + "/results?" + new URLSearchParams({ search_query: op.alvo });
+    } else if (op.acao === "search" && atual.origin === "https://docs.github.com" &&
+               typeof op.alvo === "string" && op.alvo.trim() && op.alvo.length <= 160) {
+      // A interface de busca exibe este destino em “View all results”.
+      const segmento = atual.pathname.split("/")[1] || "";
+      const idioma = /^[a-z]{2}(?:-[a-z]{2})?$/i.test(segmento) ? segmento : "en";
+      destino = atual.origin + "/" + idioma + "/search?" + new URLSearchParams({ query: op.alvo });
+    } else if (op.acao !== "back") {
+      // No retry: o destinatário pode ter executado antes de perder a resposta.
+      const attempt = await sendToTab(tab.id, { ...cmd, expectedUrl: tab.url });
+      const resposta = attempt.response || {};
+      if (op.acao === "fullscreen" && resposta.status === "needs_gesture") {
+        const evidencia = await apresentarVideoNaJanela(tab, cmd);
+        reply(evidencia ? "success" : "needs_gesture", evidencia);
+        return;
+      }
+      if (resposta.status !== "navigate") {
+        reply(resposta.status || "blocked", resposta.evidence);
+        return;
+      }
+      const url = new URL(resposta.url);
+      if (url.origin !== atual.origin || url.username || url.password) {
+        reply("blocked");
+        return;
+      }
+      destino = url.href;
+    }
+    const antes = await activeTab();
+    if (!valido() || antes?.id !== tab.id || antes?.url !== tab.url || antes.pendingUrl) {
+      reply("stale_context");
+      return;
+    }
+    if (destino === tab.url) {
+      reply("already_set", { navigation: true });
+      return;
+    }
+    const limite = Math.min(cmd.expiresAt, Date.now() + 3200);
+    const evidencia = await navegarPaginaConfirmado(tab, destino, limite);
+    reply(evidencia ? "success" : "unverified", evidencia);
+  } catch (_) {
+    reply("unverified");
+  }
+}
+
 async function handleCommand(cmd) {
   if (!cmd || typeof cmd !== "object") return;
+  if (cmd.action === "page_action") {
+    await handlePageAction(cmd);
+    return;
+  }
 
   // --- COMANDOS DE INTERFACE (CLICK, TYPE, SCROLL, PRESS, ETC) ---
   const uiActions = ["click", "type", "press", "scroll", "search_in_page", "close_current_tab"];
@@ -1628,6 +1919,10 @@ setInterval(() => {
 }, 5000);
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.action === "stop_page_video_presentation" && sender.frameId === 0 && sender.tab) {
+    void encerrarApresentacaoVideo(sender.tab.windowId, sender.tab.id).catch(() => {});
+    return;
+  }
   // Metadados do player pertencem somente ao canal local do Terminal.
   if (request?.type === "LAYLAY_STREAMING_LOCAL") return;
   if (request?.target === "offscreen") return;
@@ -1756,6 +2051,12 @@ async function sendActiveTabInfoById(tabId, windowId, includeSnapshot = false) {
 }
 
 chrome.tabs.onActivated.addListener((activeInfo) => {
+  void apresentacoesCarregadas.then(() => {
+    const sessao = apresentacoesVideo.get(activeInfo.windowId);
+    if (sessao && sessao.tabId !== activeInfo.tabId) {
+      return encerrarApresentacaoVideo(activeInfo.windowId, sessao.tabId);
+    }
+  }).catch(() => {});
   void sendActiveTabInfoById(activeInfo.tabId, activeInfo.windowId);
   schedulePlayerDiscovery(80);
 });
@@ -1767,6 +2068,9 @@ chrome.windows.onFocusChanged.addListener((windowId) => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status === "loading") {
+    void encerrarApresentacaoVideo(tab.windowId, tabId).catch(() => {});
+  }
   if (tab.active && (changeInfo.url || changeInfo.title)) {
     void sendActiveTabInfoById(tabId, tab.windowId);
   }
@@ -1778,7 +2082,14 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   }
 }); 
 
-chrome.tabs.onRemoved.addListener(() => {
+chrome.tabs.onRemoved.addListener((tabId, info) => {
+  void encerrarApresentacaoVideo(info.windowId, tabId).catch(() => {});
   schedulePlayerDiscovery(80);
+});
+
+chrome.windows.onBoundsChanged.addListener((janela) => {
+  if (janela.state !== "fullscreen") {
+    void encerrarApresentacaoVideo(janela.id).catch(() => {});
+  }
 });
 
