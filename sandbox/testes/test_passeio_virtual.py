@@ -16,6 +16,79 @@ from sandbox.__main__ import Bancada, ClienteCorpo, ServidorCorpo, ambiente_layl
 from sandbox.laylay_virtual import perfil_passeio_virtual
 
 
+@pytest.mark.parametrize("nome", ["curiosa", "atenta", "descansar"])
+def test_intencao_quieta_pausa_passeio_e_mantem_reflexo_da_parede(nome):
+    from types import SimpleNamespace
+
+    diag = {"sessao": "01234567", "aplicacao_confirmada": True, "transporte": "serial",
+            "imu": {"recente": True, "manuseio": "ESTAVEL", "bloqueio_manuseio": False},
+            "sensores": {"recente": True,
+                         "leituras": {"frente": {"estado": "VALIDA", "mm": 80, "idade_ms": 20},
+                                      "borda": {"estado": "DESATIVADA"}},
+                         "protecao": {"recente": True, "fase": "PRONTA", "risco": "OBSTACULO"}}}
+    corpo = criar_corpo_motor_runtime(transporte=SimpleNamespace(diagnostico=lambda: diag),
+        perfil_corporal="exploracao_chao", monotonic=lambda: 100,
+        prioridade_interacao_getter=lambda: nome == "atenta")
+    companhia = corpo.companhia
+    companhia._intencao = {"nome": nome}
+    companhia._concessao = {"sessao": "01234567", "passeio": True, "pausa_intencional_ate": 105}
+    companhia._revogada.clear()
+    assert companhia.autorizar_busca_obstaculos("01234567")
+    assert not companhia.autorizar_busca_obstaculos("87654321")
+    companhia._ordens_manuais = 1
+    assert not companhia.autorizar_busca_obstaculos("01234567")
+    companhia._ordens_manuais = 0
+    diag["imu"]["bloqueio_manuseio"] = True
+    assert not companhia.autorizar_busca_obstaculos("01234567")
+    diag["imu"]["bloqueio_manuseio"] = False
+    diag["sensores"]["protecao"]["risco"] = "FALHA_FRENTE"
+    assert not companhia.autorizar_busca_obstaculos("01234567")
+    diag["sensores"]["protecao"]["risco"] = "OBSTACULO"
+    companhia.revogar("parada_solicitada")
+    assert not companhia.autorizar_busca_obstaculos("01234567")
+
+
+def test_intencoes_quietas_emitem_expressoes_distintas_sem_repetir():
+    from mente_laylay.especialistas.rosto_oled_runtime import RostoOledRuntime
+
+    intencao = {"nome": "curiosa", "sessao": "01234567", "fase": "observando"}
+    r = RostoOledRuntime(estado_getter=lambda: {}, companhia_getter=lambda: {
+        "ativa": True, "perfil_corporal": "exploracao_chao", "intencao": intencao})
+    r._sessao = "01234567"
+    r._expressao_suportada = True
+    class SerialExpressao:
+        def __init__(self):
+            self.enviados = []
+            self.rx = b""
+
+        def write(self, dados):
+            self.enviados.append(dados.decode().split())
+            self.rx = dados.replace(b"EXPR ", b"EACK ", 1)
+            return len(dados)
+
+        def read(self, tamanho):
+            pacote, self.rx = self.rx[:tamanho], self.rx[tamanho:]
+            return pacote
+
+    r._serial = SerialExpressao()
+    r._confirmado = (0, 1, 0)
+    r._ultimo_ack = r.monotonic()
+    r._erro = ""
+    r._sincronizar_presenca()
+    r._sincronizar_presenca()
+    assert len(r._serial.enviados) == 1
+    assert r.diagnostico()["expressao"]["confirmada"]
+    intencao["nome"] = "atenta"
+    r._protecao = {"risco": "OBSTACULO"}
+    r._sincronizar_presenca()
+    assert len(r._serial.enviados) == 1
+    r._protecao = {"risco": "NENHUM"}
+    r._sincronizar_presenca()
+    assert [pacote[:1] + pacote[4:7] for pacote in r._serial.enviados] == [
+        ["EXPR", "10", "1", "1"], ["EXPR", "9", "3", "0"],
+    ]
+
+
 @pytest.fixture
 def passeio_da_bancada():
     with perfil_passeio_virtual(ambiente_laylay_virtual(8766, b"\x20" * 32)):

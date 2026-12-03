@@ -89,6 +89,16 @@ def compor_reacao_corporal_local(contrato: Mapping[str, Any]) -> str:
     if not item:
         return ""
     _, neutra, humor = item
+    if observacao.get("tipo_observacao") == "protesto_manuseio":
+        neutra = {
+            "RESMUNGO": "Tá, já balancei bastante. Quero ficar firme de novo.",
+            "PROTESTO_LATERAL": "Já deu de ficar de lado. Quero ficar firme de novo.",
+            "PROTESTO_VERTICAL": "Já deu de ficar nessa pose. Quero ficar firme de novo.",
+            "PROTESTO_INVERTIDA": "Já deu de ficar de ponta-cabeça. Quero ficar firme de novo.",
+        }.get(observacao.get("fase_manuseio"), "")
+        if not neutra:
+            return ""
+        humor = "Tá, minha carreira de acrobata já deu. Quero ficar firme de novo."
     opcoes = [neutra]
     if humor and (contrato.get("direcao_social") or {}).get("permite_humor") is True:
         opcoes.append(humor)

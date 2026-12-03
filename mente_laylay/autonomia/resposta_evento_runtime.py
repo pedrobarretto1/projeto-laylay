@@ -196,7 +196,11 @@ class RespostaEventoRuntime:
         if causa_vigente:
             emocao, nivel = str(causal["emocao"]), int(causal["nivel"])
 
-        if str(dominio or "").strip().casefold() == "jogo":
+        if isinstance(corporal, Mapping) and corporal.get("tipo_observacao") == "protesto_manuseio":
+            if not callable(validar_vigencia):
+                return {"status": "observacao_expirada", "agendada": False, "autoriza_execucao": False}
+            fala, comandos = compor_reacao_corporal_local(contrato_fala), []
+        elif str(dominio or "").strip().casefold() == "jogo":
             # P18: a visão e a cognição já resolveram o acontecimento. A
             # materialização de sua reação não pede outra autoria ao modelo.
             try:

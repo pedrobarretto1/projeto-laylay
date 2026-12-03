@@ -18,6 +18,8 @@ from mente_laylay.memoria_mental.decisao_observada import (
 from mente_laylay.cognicao.contratos_turno import SnapshotComandoIA
 from mente_laylay.emocoes.incorporacao_corporal import registrar_afeto_corporal
 from mente_laylay.emocoes.estado_incorporado import incorporar_experiencia
+from mente_laylay.especialistas.percepcao_inercial import FASES_PROTESTO_MANUSEIO
+from mente_laylay.especialistas.percepcao_corporal import combinar_frente_e_imu
 
 
 def medicoes_rotacao_observadas(dados: Mapping[str, Any], *, ocorrencia_id: str) -> tuple[MedicaoObservada, ...]:
@@ -400,6 +402,10 @@ class ExperienciaCorporalRuntime:
         if fonte.get("tipo_observacao") == "protecao_sensorial":
             sensores = d.get("sensores") or {}
             p = sensores.get("protecao") or {}
+            if (fonte.get("risco_medido") == "OBSTACULO" and i.get("suportado") is True and
+                (p.get("incidente_id") != fonte.get("incidente_id") or
+                 combinar_frente_e_imu(d)["situacao"] != "obstaculo_com_postura_estavel")):
+                return False
             origem_medida = any(e.get("id")==fonte.get("experiencia_id")
                 and e.get("tipo")=="episodio_sensorial" and e.get("sessao")==fonte.get("sessao")
                 and e.get("incidente_id")==fonte.get("incidente_id")
@@ -418,6 +424,14 @@ class ExperienciaCorporalRuntime:
             and e.get("fase_manuseio")==fonte.get("fase_manuseio")
             and e.get("observacao_confirmada") is True and not e.get("recuperada_da_memoria")
             for e in historico)
+        if fonte.get("tipo_observacao") == "protesto_manuseio" and (
+            fonte.get("fase_manuseio") not in FASES_PROTESTO_MANUSEIO
+            or i.get("fase_manuseio") != fonte.get("fase_manuseio")
+            or i.get("evento_manuseio") != fonte.get("evento_manuseio")
+            or i.get("repeticoes_manuseio", 0) != fonte.get("repeticoes_manuseio")
+            or i.get("id_episodio_manuseio", 0) != fonte.get("id_episodio_manuseio")
+        ):
+            return False
         return bool(d.get("aplicacao_confirmada") is True and i.get("recente") is True
             and i.get("origem") == "imu_esp" and i.get("autoriza_execucao") is False
             and fonte.get("sessao") == d.get("sessao")
@@ -451,10 +465,24 @@ class ExperienciaCorporalRuntime:
             fase,numero=e.get("fase_manuseio"),e.get("evento_manuseio")
             if not e or self._presenca_inercial_considerada == (sessao,numero):
                 return {}
+            # Um indício breve de levantamento já tem rosto e som locais.
+            # A fala de incômodo pertence ao protesto confirmado e vigente.
+            id_episodio = e.get("id_episodio_manuseio", 0)
+            if ((fase == "DESORIENTADA" and e.get("resultado") == "possivel_levantamento")
+                or (id_episodio and fase in {"LATERAL", "EM_PE", "INVERTIDA"})):
+                return {}
+            protesto = fase in FASES_PROTESTO_MANUSEIO
+            episodio = id_episodio or numero
+            chave_protesto = (f"manuseio:{sessao}", f"protesto:{episodio}")
+            if protesto and chave_protesto in self._marcos_presenca_considerados:
+                return {}
             fonte = {"sessao":sessao,"evento_manuseio":numero,"fase_manuseio":fase,
                 "evento_leitura":i.get("evento_manuseio"),"fase_atual":i.get("fase_manuseio"),
                 "relato_de_episodio_recente":True,
                 "repeticoes_manuseio":e.get("repeticoes_manuseio",0),"autoriza_execucao":False}
+            if protesto:
+                fonte.update(tipo_observacao="protesto_manuseio",
+                             id_episodio_manuseio=id_episodio)
             descricao=descricoes[fase]
             if i.get("fase_manuseio")=="TRANQUILA" and fase!="RECOMPONDO":
                 descricao += " Agora a leitura está estável."
@@ -469,6 +497,8 @@ class ExperienciaCorporalRuntime:
                 "marco":"recuperacao" if fase == "RECOMPONDO" else f"mudanca:{fase}"}
             if not self.evento_presenca_vigente(evento):
                 return {}
+            if protesto:
+                self._marcos_presenca_considerados = [*self._marcos_presenca_considerados, chave_protesto][-128:]
             self._presenca_inercial_considerada = (sessao,numero)
             return evento
 
@@ -540,6 +570,7 @@ class ExperienciaCorporalRuntime:
             "ultima_espera_em":max((e.get("espera_observada_em",0) for e in esperas),default=0),
             "segundos_ultima_espera":max(0,self.clock()-max(e.get("espera_observada_em",0) for e in esperas)) if esperas else None,
             "fase_atual":p.get("fase",""), "risco_atual":p.get("risco",""),
+                "percepcao_combinada": combinar_frente_e_imu(diagnostico),
             "autoriza_execucao":False, "prova_deslocamento":False}
 
     def _falha(self, codigo: str, erro: Exception) -> None:

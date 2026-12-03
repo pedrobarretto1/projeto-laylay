@@ -380,6 +380,11 @@ def _texto_sobre_feedback_presenca(texto_normalizado: str) -> bool:
     return bool(aprendizado and (presenca or silencio_dica))
 
 
+def _texto_sobre_frente_e_imu(t: str) -> bool:
+    return bool(re.search(r"\b(?:mpu|imu|acelerometro|giroscopio|inclinacao|manuseio)\b", t)
+                and re.search(r"\b(?:sensor frontal|obstaculos?|distancia|dois sensores)\b", t))
+
+
 def _texto_pergunta_capacidade(texto: str) -> bool:
     """Reconhece capacidade e hipótese sem conceder autorização."""
     t = _normalizar(texto)
@@ -390,6 +395,8 @@ def _texto_pergunta_capacidade(texto: str) -> bool:
     if re.search(r"\b(?:voce|laylay|lay)\s+tem\s+(?:algum[as]?\s+)?(?:sensores?|giroscopio|acelerometro|imu)\b", t):
         return True
     if re.match(r"^como\s+(?:(?:eu\s+)?posso\s+)?(?:pedir|solicitar)\b", t):
+        return True
+    if _texto_sobre_frente_e_imu(t) and re.match(r"^como\s+(?:voce|laylay|lay)\s+(?:usa|combina|interpreta)\b", t):
         return True
     if _texto_sobre_feedback_presenca(t) and re.search(
         r"\b(?:voce|laylay|lay)\s+aprende\b", t,
@@ -1023,7 +1030,21 @@ class MapaHabilidadesRuntime:
                     "O nome amigável não substitui a identidade, e reconhecer o corpo não autoriza movimentos.")
         if "corpo_motor" in dominios and not pergunta_geral:
             if any(trecho in t for trecho in ("giroscop", "acelerometr", "imu", "inclina", "manuseio", "mpu", "giro medido")):
-                imu = ((self._operacional().get("dominios") or {}).get("corpo_motor") or {}).get("imu") or {}
+                dados_corpo = (self._operacional().get("dominios") or {}).get("corpo_motor") or {}
+                imu = dados_corpo.get("imu") or {}
+                if _texto_sobre_frente_e_imu(t):
+                    sensorial = (dados_corpo.get("experiencia") or {}).get("sensorial") or {}
+                    combinada = sensorial.get("percepcao_combinada") or {}
+                    respostas = {
+                        "obstaculo_com_postura_estavel": "Agora detecto algo perto na frente com o corpo estável.",
+                        "distancia_com_postura_estavel": "Agora tenho um retorno do sensor frontal com o corpo estável.",
+                        "proximidade_em_manuseio": "Há algo perto da minha frente enquanto minha postura muda ou se recompõe.",
+                        "postura_instavel": "Minha postura ainda não está estável.",
+                        "sem_retorno_com_postura_estavel": "Estou estável e o frontal está sem retorno de distância.",
+                    }
+                    atual = respostas.get(combinada.get("situacao"), "Agora não tenho leituras comparáveis dos dois sensores.")
+                    return (atual + " Uso o MPU para saber se a distância foi lida com o corpo estável. "
+                            "Uma leitura de perto durante o manuseio indica proximidade naquela postura.")
                 if not imu.get("suportado") or not imu.get("recente"):
                     return "Minha leitura inercial está indisponível ou em calibração agora; não posso afirmar inclinação ou giro medido."
                 controle = ((self._operacional().get("dominios") or {}).get("corpo_motor") or {}).get("estado") == "disponivel"

@@ -562,9 +562,14 @@ def _construir_direcao_social_evento(
         confianca_social = confianca_evento
     elif (evento.get("origem") == "experiencia_corporal"
           and isinstance(evidencia.get("observacao_corporal"), Mapping)):
-        fase = evidencia["observacao_corporal"].get("fase_manuseio")
+        observacao = evidencia["observacao_corporal"]
+        fase = observacao.get("fase_manuseio")
         objetivo, atitude = "reagir_brevemente", "reclamona_fofa"
         emocao, nivel = ("irritada", 1) if fase in {"DESCONFIADA", "RESMUNGO"} else ("calma", 1)
+        if observacao.get("tipo_observacao") == "protesto_manuseio":
+            repeticoes = observacao.get("repeticoes_manuseio")
+            repetido = type(repeticoes) is int and repeticoes > 1
+            emocao, nivel = ("brava", 2) if repetido else ("irritada", 2)
         permite_humor = True
         motivo = "reação proporcional ao episódio corporal medido, sem atribuir intenção ao usuário"
         confianca_social = confianca_evento

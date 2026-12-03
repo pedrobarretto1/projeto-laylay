@@ -63,9 +63,7 @@ class CorpoMotorRuntime:
             sensores = {}
             saude={}
         experiencia = self.experiencias.retrato()
-        experiencia["sensorial"] = self.experiencias.contexto_sensorial(
-            {"sensores":sensores,"sessao":str(diag.get("sessao") or ""),
-             "aplicacao_confirmada":diag.get("aplicacao_confirmada")}, perfil=self.companhia.perfil_corporal)
+        experiencia["sensorial"] = self.experiencias.contexto_sensorial(diag, perfil=self.companhia.perfil_corporal)
         return {**motor, "pulsos_limitados": True, "duracao_maxima_ms": motor.get("duracao_maxima_ms", 500),
                 "duracao_maxima_manual_ms": self._limite_manual(diag),
                 "autonomia_ativada": self.companhia.diagnostico()["ativa"],

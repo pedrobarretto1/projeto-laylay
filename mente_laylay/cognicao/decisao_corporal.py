@@ -40,6 +40,10 @@ def planejar_objetivo_curto(decisao: IntencaoCorporal, *, agora: float) -> dict[
         "reagir_falha": "reagir_a_falha_observada_e_acomodar",
         "explorar": "experimentar_um_movimento_e_reavaliar_o_ambiente",
     }
+    if decisao.motivo == "aproximacao_frontal_observada":
+        propositos.update(atenta="orientar_corpo_para_frente",
+                         descansar="reacomodar_e_voltar_ao_reposo",
+                         curiosa="investigar_frente_com_curva_curta")
     mover = decisao.permite_movimento
     duracao = (max(8,min(30,decisao.duracao_momento_s or 30)) if mover else
         max(3,min(90,decisao.duracao_momento_s or 45)))
@@ -141,8 +145,8 @@ def decidir_intencao_corporal(conversa: Mapping[str, Any], atividade: Mapping[st
                    or not math.isfinite(ritmo_corporal.get(k, 0)) or ritmo_corporal.get(k, 0) < 0 for k in tempos)):
             return resultado("atenta", "ritmo_corporal_sem_fonte_ou_invalido", 35)
     if exploracao_continua:
-        # No chao, reacoes sociais/afetivas usam o rosto e a voz; nao iniciam
-        # giros ou recuos nao avaliados. A tracao so pertence a explorar.
+        # Reações sociais usam rosto e voz. A companhia delibera à parte
+        # sobre um gesto curto quando há aproximação frontal medida.
         if recuperacao_manuseio:
             return resultado("recompor","estabilidade_recuperada_apos_manuseio",92)
         if nova_falha and projetar_falha_operacional(atividade, agora=agora):

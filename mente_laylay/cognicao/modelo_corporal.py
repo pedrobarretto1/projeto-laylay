@@ -183,7 +183,7 @@ def formatar_realidade_corporal(modelo: Mapping[str, Any] | None, *, limite_hist
                          if k in {"tipo", "aceito", "experiencia_id", "turno_id"}}}
         if experiencia.get("sensorial"):
             fatos["experiencia"]["sensorial"] = {k:v for k,v in experiencia["sensorial"].items()
-                if k in {"vigente","buscas_em_espera"}}
+                if k in {"vigente", "buscas_em_espera", "percepcao_combinada"}}
     objetivo = fatos.get("objetivo_para_continuar")
     if isinstance(objetivo, Mapping):
         campos = ("objetivo_id", "nome", "motivo", "continuidade_disponivel", "objetivo_turno_origem", "turnos_objetivo", "objetivo_contexto")
@@ -231,6 +231,7 @@ def formatar_realidade_corporal(modelo: Mapping[str, Any] | None, *, limite_hist
         "Emoção é expressiva; toque, temperatura, esforço e posição não são medidos. "
         "Só afirme borda/obstáculo com leitura recente (frente/inferior; sem traseira/laterais). "
         "Frontal inválido é desconhecido; medo reage ao risco. Giro por tempo não mede ângulo. "
+        "Proximidade em manuseio descreve algo perto da frente do corpo naquela postura; não localiza obstáculo no trajeto. "
         "IMU recente mede inclinação/rotação relativa, nunca posição; possível levantamento é hipótese, não certeza de colo. "
         "ACK confirma PWM/parada elétrica. prova_deslocamento=false significa NÃO MEDIDO, nunca ausência de movimento. "
         "GUARD confirma observação, não sucesso de comando. Histórico contém observações de sessões anteriores, não permissão atual. "

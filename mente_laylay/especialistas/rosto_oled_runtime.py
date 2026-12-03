@@ -104,6 +104,7 @@ class RostoOledRuntime:
         self._ultima_expressao: tuple[int, int, int] = (0, 0, 0)
         self._duracao_expressao_ms = 0
         self._atencao_anterior = False
+        self._intencao_visual: tuple[str, str, int] | None = None
         self.porta = porta.strip()
         self.autodetectar = bool(autodetectar and not self.porta)
         self.listar_portas = listar_portas
@@ -390,6 +391,7 @@ class RostoOledRuntime:
                 "estado": "EXPIRADA" if expirada else s["estado"],
                 "mm": None if expirada else s["mm"]}
         return {"suportado": self._sensores_suportados, "recente": recente,
+            "recebida_em_monotonic": self._sensores_em if self._sensores else None,
             "consulta_id": self._seq_sensores,
             "alerta_suportado": self._vigia_suportada, "busca_renovada": self._vigia_ativa,
             "leituras": leituras, "protecao": {**self._protecao, "recente": recente},
@@ -672,11 +674,49 @@ class RostoOledRuntime:
                 or visual["activity"] in {"listening", "thinking", "executing"})
         except Exception:
             atenta = True
+        if self._sincronizar_intencao_quieta(atenta):
+            return
         if atenta:
             self.expressar_gesto(9, 3, 0, 1200)
         elif self._atencao_anterior and self._ultima_expressao[:2] == (9, 3):
             self.expressar_gesto(0, 2, 0, 900)
         self._atencao_anterior = atenta
+
+    def _sincronizar_intencao_quieta(self, atenta: bool) -> bool:
+        try:
+            modo = self.companhia_getter()
+        except Exception:
+            self._intencao_visual = None
+            return False
+        intencao = modo.get("intencao") or {}
+        if (modo.get("ativa") is not True or modo.get("perfil_corporal") != "exploracao_chao"
+                or intencao.get("sessao") != self._sessao or intencao.get("fase") != "observando"):
+            self._intencao_visual = None
+            return False
+        nome = "atenta" if atenta else intencao.get("nome")
+        emocao = intencao.get("emocao")
+        estilo_emocional = emocao if type(emocao) is int and 1 <= emocao <= 8 else 0
+        gesto = {
+            "curiosa": (10, 1, 1, 1400), "observar": (10, 1, -1, 1000),
+            "atenta": (9, 3, 0, 1200), "recompor": (0, 2, 0, 900),
+            "comemorar": (1, 1, 0, 1400), "reagir_falha": (4, 1, 0, 1100),
+            "expressar": (estilo_emocional, 1, 0, 1200), "interagir": (0, 1, 0, 900),
+        }.get(nome)
+        if gesto is None:
+            self._intencao_visual = None
+            return False
+        sensores = self._diagnostico_sensores()
+        protecao = sensores.get("protecao") or {}
+        if (protecao.get("reflexo_ativo") or protecao.get("risco", "NENHUM") != "NENHUM"
+                or self._diagnostico_imu()["bloqueio_manuseio"]):
+            self._intencao_visual = None
+            return True
+        chave = (self._sessao, nome, gesto[0])
+        if chave != self._intencao_visual:
+            self._intencao_visual = chave
+            self.expressar_gesto(*gesto)
+        self._atencao_anterior = atenta
+        return True
 
     def _selecionar_canal_automatico(self) -> None:
         """Escolhe na reconexão; canal ativo não é trocado nem ganha replay."""

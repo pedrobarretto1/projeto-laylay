@@ -6,6 +6,9 @@ from mente_laylay.emocoes.estado_emocional import aplicar_evento_emocional, retr
 from mente_laylay.memoria_mental.estado_compartilhado_runtime import EstadoCompartilhadoRuntime
 from mente_laylay.memoria_mental.experiencia_corporal_runtime import ExperienciaCorporalRuntime
 from mente_laylay.especialistas.rosto_oled_runtime import projetar_rosto
+from mente_laylay.especialistas.capacidades import consultar_capacidade
+from mente_laylay.especialistas.mapa_habilidades import MapaHabilidadesRuntime
+from mente_laylay.cognicao.modalidade_turno import classificar_modalidade_turno
 from mente_laylay.cognicao.modelo_corporal import formatar_realidade_corporal
 from mente_laylay.integracao.politicas_composicao import construir_estado_visual
 
@@ -89,3 +92,59 @@ def test_imu_protesto_sem_culpa_e_duplicacao():
     assert evento["emocao"]=="irritada"
     e["id"]="imu_outro"
     assert not registrar_afeto_corporal(estado,e,d,agora=AGORA)
+
+
+def test_frente_perto_durante_manuseio_nao_vira_obstaculo_do_passeio():
+    _, d = cena()
+    d["sensores"]["protecao"].update(fase="CONFERINDO", limite_obstaculo_mm=100)
+    d["imu"] = {"origem": "imu_esp", "recente": True, "suportado": True, "estado": "PRONTA",
+                "calibrada": True, "autoriza_execucao": False, "idade_host_ms": 25, "idade_ms": 10,
+                "manuseio": "INCLINADA", "fase_manuseio": "CURIOSA", "bloqueio_manuseio": True}
+    estado = EstadoCompartilhadoRuntime()
+    runtime = ExperienciaCorporalRuntime(estado=estado, diagnostico_getter=lambda: d, clock=lambda: AGORA)
+    runtime.observar_sensores(d, perfil="exploracao_chao")
+
+    def combinada():
+        return runtime.contexto_sensorial(d, perfil="exploracao_chao").get("percepcao_combinada", {})
+
+    assert combinada().get("situacao") == "proximidade_em_manuseio"
+    assert combinada()["distancia_frontal_mm"] == 65
+    assert combinada()["autoriza_execucao"] is False
+    assert runtime.candidato_presenca() == {}
+
+    d["imu"].update(manuseio="ESTAVEL", fase_manuseio="RECOMPONDO", bloqueio_manuseio=False)
+    assert combinada()["situacao"] == "proximidade_em_manuseio"
+    assert runtime.candidato_presenca() == {}
+
+    # Uma distância anterior à mudança de postura ainda pode estar no cache.
+    d["imu"].update(fase_manuseio="TRANQUILA", idade_host_ms=5, idade_fase_ms=10)
+    assert combinada()["situacao"] == "leituras_sem_contexto_comum"
+    assert runtime.candidato_presenca() == {}
+    d["imu"].update(idade_host_ms=400, idade_fase_ms=100)
+    assert combinada()["situacao"] == "leituras_sem_contexto_comum"
+
+    d["imu"]["idade_host_ms"] = 25
+    assert combinada()["situacao"] == "obstaculo_com_postura_estavel"
+    aviso = runtime.candidato_presenca()
+    assert aviso["observacao_corporal"]["risco_medido"] == "OBSTACULO"
+    assert aviso["autoriza_execucao"] is False
+    d["imu"].update(manuseio="TOMBADA", bloqueio_manuseio=True)
+    assert not runtime.evento_presenca_vigente(aviso)
+
+    d["imu"].update(manuseio="ESTAVEL", bloqueio_manuseio=False)
+    d["sensores"]["leituras"]["frente"].update(estado="INVALIDA", status=4, mm=None)
+    assert combinada()["situacao"] == "sem_retorno_com_postura_estavel"
+    assert combinada()["distancia_frontal_mm"] is None
+    assert not runtime.evento_presenca_vigente(aviso)
+
+
+def test_catalogo_explica_os_dois_sensores_com_a_leitura_atual():
+    assert "proximidade durante manuseio" in consultar_capacidade("CORPO_MOVER")["percepcao_combinada"]
+    combinada = {"situacao": "proximidade_em_manuseio"}
+    corpo = {"estado": "disponivel", "experiencia": {"sensorial": {"percepcao_combinada": combinada}}}
+    mapa = MapaHabilidadesRuntime(operacional_getter=lambda: {"dominios": {"corpo_motor": corpo}})
+    pergunta = "Como você usa o MPU e o sensor de obstáculo juntos?"
+    turno = classificar_modalidade_turno(pergunta)
+    assert "minha postura muda" in mapa.responder_pergunta_capacidade(pergunta, turno=turno)
+    combinada["situacao"] = "leituras_sem_contexto_comum"
+    assert "não tenho leituras comparáveis" in mapa.responder_pergunta_capacidade(pergunta, turno=turno)
