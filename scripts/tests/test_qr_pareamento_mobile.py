@@ -1,7 +1,8 @@
 from types import SimpleNamespace
 
 import pytest
-from PySide6.QtWidgets import QApplication, QDialog, QLabel, QLineEdit
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QLineEdit, QWidget
 
 from cliente.terminal_2 import interface_web_v1
 
@@ -21,8 +22,13 @@ def test_janela_de_pareamento_exibe_qr_e_preserva_copia_manual(
         monkeypatch.setattr(interface_web_v1, "_qr_pareamento_mobile", lambda _: None)
     janelas = []
     monkeypatch.setattr(QDialog, "exec", lambda janela: janelas.append(janela))
-    interface_web_v1.PonteInterfaceWebV1._abrir_pareamento_mobile(SimpleNamespace(janela=None))
+    pai = QWidget()
+    pai.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
+    interface_web_v1.PonteInterfaceWebV1._abrir_pareamento_mobile(SimpleNamespace(janela=pai))
     janela, = janelas
+    assert janela.parentWidget() is pai
+    assert janela.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+    assert janela.windowModality() == Qt.WindowModality.WindowModal
     campo = janela.findChild(QLineEdit)
     codigos_qr = [rotulo for rotulo in janela.findChildren(QLabel)
                   if rotulo.accessibleName() == "QR Code da chave móvel"]

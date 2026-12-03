@@ -511,6 +511,9 @@ class PonteInterfaceWebV1(QObject):
         raiz = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2]
         codigo = carregar_codigo_pareamento_mobile(raiz / "memoria")
         janela = QDialog(self.janela)
+        janela.setWindowModality(Qt.WindowModality.WindowModal)
+        if self.janela.windowFlags() & Qt.WindowType.WindowStaysOnTopHint:
+            janela.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
         janela.setWindowTitle("Conectar LayLay Mobile")
         janela.setMinimumWidth(430)
         layout = QVBoxLayout(janela)
@@ -518,7 +521,7 @@ class PonteInterfaceWebV1(QObject):
         instrucao = QLabel(
             ("No LayLay Mobile, abra Ajustes e toque em Escanear QR Code. Você também pode copiar a chave abaixo."
              if qr is not None else "No LayLay Mobile, abra Ajustes e informe esta chave em Chave móvel.")
-            if codigo else "A chave móvel desta instalação não está disponível para este usuário do Windows.",
+            if codigo else "O pareamento móvel não está disponível nesta instalação. Abra a instalação já pareada para mostrar o QR Code.",
             janela,
         )
         instrucao.setWordWrap(True)
@@ -537,6 +540,9 @@ class PonteInterfaceWebV1(QObject):
         botao = QPushButton("Fechar", janela)
         botao.clicked.connect(janela.accept)
         layout.addWidget(botao)
+        janela.show()
+        janela.raise_()
+        janela.activateWindow()
         janela.exec()
 
     def _operacional(self, tipo: str, dados: dict) -> str:
