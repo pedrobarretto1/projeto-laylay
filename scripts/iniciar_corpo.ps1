@@ -10,7 +10,7 @@ if ($py) {
 $python = $null
 foreach ($c in $candidatos) {
     if (Test-Path -LiteralPath $c -PathType Leaf) {
-        & $c -c 'import sys, PySide6, serial, psutil, requests; assert sys.version_info[:2] == (3, 14)' 2>$null
+        & $c -c 'import sys, PySide6, serial, psutil, requests, segno; assert sys.version_info[:2] == (3, 14)' 2>$null
         if ($LASTEXITCODE -eq 0) { $python = $c; break }
     }
 }

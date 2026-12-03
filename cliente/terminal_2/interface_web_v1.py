@@ -9,6 +9,7 @@ comandos da mente.
 from __future__ import annotations
 
 from collections import deque
+from io import BytesIO
 import json
 import math
 import os
@@ -64,6 +65,18 @@ _PERFIL_ILHA_DESKTOP = (
     ("Z",),
 )
 TEMPO_RECOLHIMENTO_ILHA_MS = 5000
+
+
+def _qr_pareamento_mobile(codigo: str) -> QPixmap | None:
+    """Renderiza a chave apenas em memória, fora da página WebEngine."""
+    try:
+        import segno
+    except ModuleNotFoundError:
+        return None
+    dados = BytesIO()
+    segno.make_qr(codigo, error="M").save(dados, kind="png", scale=6, border=4)
+    imagem = QPixmap()
+    return imagem if imagem.loadFromData(dados.getvalue(), "PNG") else None
 
 
 def _caminho_perfil_ilha_desktop(largura: float, altura: float) -> QPainterPath:
@@ -501,14 +514,21 @@ class PonteInterfaceWebV1(QObject):
         janela.setWindowTitle("Conectar LayLay Mobile")
         janela.setMinimumWidth(430)
         layout = QVBoxLayout(janela)
+        qr = _qr_pareamento_mobile(codigo) if codigo else None
         instrucao = QLabel(
-            "No LayLay Mobile, abra Ajustes e informe esta chave em Chave móvel."
+            ("No LayLay Mobile, abra Ajustes e toque em Escanear QR Code. Você também pode copiar a chave abaixo."
+             if qr is not None else "No LayLay Mobile, abra Ajustes e informe esta chave em Chave móvel.")
             if codigo else "A chave móvel desta instalação não está disponível para este usuário do Windows.",
             janela,
         )
         instrucao.setWordWrap(True)
         layout.addWidget(instrucao)
         if codigo:
+            if qr is not None:
+                etiqueta_qr = QLabel(janela)
+                etiqueta_qr.setPixmap(qr)
+                etiqueta_qr.setAccessibleName("QR Code da chave móvel")
+                layout.addWidget(etiqueta_qr, alignment=Qt.AlignmentFlag.AlignHCenter)
             campo = QLineEdit(codigo, janela)
             campo.setReadOnly(True)
             campo.setAccessibleName("Chave móvel")

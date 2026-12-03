@@ -305,7 +305,7 @@
     `);
     sections.push(hardware.firstElementChild);
     const mobile=document.createElement('div');
-    mobile.innerHTML=section('Mobile',setting('Conectar o celular','Use a chave móvel nos Ajustes do app LayLay Mobile.',button('Mostrar chave móvel','mobile-pareamento','',s.nativeWindow)));
+    mobile.innerHTML=section('Mobile',setting('Conectar o celular','Escaneie o QR Code ou copie a chave móvel.',button('Mostrar QR Code e chave','mobile-pareamento','',s.nativeWindow)));
     sections.push(mobile.firstElementChild);
     const sourceGroups=['modelo','voz','perfil','interface','hardware','mobile'];
     const groups=[['interface','Interface','Cores e movimento'],['modelo','Modelo','Provedor e inferência'],['voz','Voz','Interação e captura'],['perfil','Perfil','Sua presença'],['hardware','Hardware','Corpo e ventilador'],['mobile','Mobile','Vincular celular']];
